@@ -20,9 +20,9 @@ export const VTYPES = [
   { id: 'suv', weight: 0.2, vmax: [9, 13], paint: true, mass: 2050, accel: 2.1, brake: [3.2, 7.5], plan: 3.0, head: 1.0, react: [0.4, 1.4],
     f: 1.4, zeta: 0.38, pitch: 0.7, roll: 0.95, h0: 0.7, bump: 1.1, wander: 0.12 },
   { id: 'van', weight: 0.1, vmax: [8, 11], paint: false, mass: 5200, accel: 1.4, brake: [2.8, 6], plan: 2.6, head: 1.3, react: [0.5, 1.6],
-    f: 1.15, zeta: 0.22, pitch: 0.8, roll: 1.5, h0: 1.1, bump: 1.4, wander: 0.1 },
+    f: 1.15, zeta: 0.22, pitch: 1.1, roll: 1.6, h0: 1.1, bump: 1.4, wander: 0.1 },
   { id: 'bus', weight: 0.06, vmax: [7, 9.5], paint: false, mass: 13000, accel: 0.95, brake: [2.4, 5], plan: 2.2, head: 1.5, react: [0.7, 1.8],
-    f: 0.95, zeta: 0.2, pitch: 1.05, roll: 1.25, h0: 1.0, bump: 1.6, wander: 0.08 },
+    f: 0.95, zeta: 0.2, pitch: 1.6, roll: 1.4, h0: 1.0, bump: 1.6, wander: 0.08 },
   { id: 'police', weight: 0.0, vmax: [10, 13], paint: false, mass: 2200, accel: 2.9, brake: [3.8, 8.5], plan: 3.6, head: 0.8, react: [0.2, 0.7],
     f: 1.5, zeta: 0.42, pitch: 0.6, roll: 0.8, h0: 0.7, bump: 1.0, wander: 0.08 },
 ];

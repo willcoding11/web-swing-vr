@@ -112,7 +112,29 @@ export const Characters = {
     return {
       fighter: rec.f,
       get auto() { return rec.auto; }, set auto(v) { rec.auto = v; },
-      play: (state, opts = {}) => { rec.manualUntil = (G.gameTime || 0) + (opts.duration ?? 0.6); rec.f.play(state, opts); return rec.f; },
+      // also accepts the state names js/gameplay/enemies.js uses (smash, aim, shoot, block, pound, charge, stun,
+      // flee, yanked, thrown, pinned); unknown states are ignored
+      play: (state, opts = {}) => {
+        const f = rec.f, now = G.gameTime || 0, hold = (s) => { rec.manualUntil = now + s; };
+        switch (state) {
+          case 'smash': f.play('clip', { clip: 'Chop', speed: 1.4, lower: 1, fade: 0.15 }); hold(0.7); break;
+          case 'aim': f.play('clip', { clip: 'PistolIdle', loop: true, lower: 0, fade: 0.2 }); break;
+          case 'shoot': f._impulse(_d.set(-Math.sin(f.rootYaw), 0, -Math.cos(f.rootYaw)), 0.35, 'head'); break;
+          case 'block': f.play('hit', { dir: opts.dir, strength: 0.3, zone: 'body' }); hold(0.3); break;
+          case 'pound': f.play('clip', { clip: 'Chop', speed: 0.8, lower: 1, fade: 0.2 }); hold(1.2); break;
+          case 'charge': case 'flee': f.play('stance'); break;
+          case 'stun': f.play('stagger', { strength: 1.2, zone: 'head' }); hold(0.8); break;
+          case 'yanked': f.play('yank', { toward: G.P ? G.P.p : null }); break;
+          case 'launch': f.play('launch', { dir: opts.dir, strength: 1 }); break;
+          case 'thrown': f.play('launch', { dir: opts.dir, strength: 1.6, flip: true }); break;
+          case 'pinned': if (f.state !== 'ko') f.play('struggle'); break;
+          default: if (['stance', 'jab', 'cross', 'hook', 'kick', 'hit', 'stagger', 'juggle', 'knockdown', 'getup', 'ko', 'struggle', 'yank', 'clip'].includes(state)) {
+            f.play(state, state === 'jab' && opts.windup === undefined ? Object.assign({ windup: 0.05 }, opts) : opts); hold(opts.duration ?? 0.6);
+          }
+        }
+        return f;
+      },
+      duration: (state) => ({ aim: 1.0, smash: 0.7, pound: 1.2, jab: rec.f.clipLen('Jab'), getup: rec.f.clipLen('GetUp') }[state] || 0),
     };
   },
   update(dt) {
