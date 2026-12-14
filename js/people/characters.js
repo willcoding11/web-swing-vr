@@ -211,7 +211,7 @@ export const Characters = {
     // K.O.: the body is where the ragdoll lies (pin decals, police arrests use e.p)
     if (f.state === 'ko' && f.ragdoll.active && e.hold) { const c = f.ragdoll.p[0]; e.p.x = c.x; e.p.z = c.z; }
     // telegraph / hit flash: copy the game's emissive (orange pulse during the wind-up, white flash on hit)
-    if (e.mat) f.mat.emissive.copy(e.mat.emissive).multiplyScalar(0.55);
+    if (e.mat) f.mat.emissive.copy(e.mat.emissive).multiplyScalar(0.16);   // subtle: the wind-up pulse + hit flash still read
     P.flash = e.flash; P.state = e.state; P.grounded = e.grounded; P.windup = e.windup; P.webbedT = e.webbedT; P.yanked = e.state === 'yanked'; P.v.copy(e.v); P.aim = e.aim || 0;
   },
   // head or body: the punching hand's height at the moment of the hit

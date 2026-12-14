@@ -125,3 +125,14 @@ feel queasy. Punch with your arms, not your whole body, and mind the walls and f
   Sidewalks are drawn 12 cm high, but physics treats the ground as flat.
 - Missions, street crimes and progression: see `MISSIONS.md` (progress is saved in localStorage).
 - No hand tracking (controllers only), no multiplayer, no sound files (all sounds are synthesized live).
+
+## Rebuilding the vehicles (optional)
+
+Bodies come from Meshy image-to-3D (reference photos in `reference/cars/`, raw outputs in `assets/meshy_raw/cars/`, not shipped);
+`blender/veh.py` scales them to the real dimensions in `blender/designs/vehicles.py`, cuts out the Meshy wheels, adds real-geometry
+wheels (`blender/lib/wheelgen.py`), decimates (about 8-10k tris + a 1.1-1.5k LOD1), bakes 1K PBR maps and paints the lamp / glass / paint masks:
+
+```
+python blender/veh.py all sedan          # build + tex + render (shots/v2-car-sedan-*.png) + export -> assets/cars/sedan/
+python blender/tools/compare_vehicle.py  # reference photo vs render sheets -> reference/cars/compare/
+```

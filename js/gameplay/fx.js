@@ -180,6 +180,7 @@ export class CrimeMarker {
   // pos = the crime centre (or the runner); visible only within `range`
   update(dt, pos, active, range = 70) {
     this.t += dt;
+    if (!pos) { this.a = 0; this.group.visible = false; return; }   // crime over: marker goes with it
     const d = pos ? Math.hypot(G.camWorld.x - pos.x, G.camWorld.z - pos.z) : 999;
     const want = active && pos && d < range && d > 4 ? smooth(range, range - 15, d) : 0;
     this.a += (want - this.a) * Math.min(1, dt * 4);
