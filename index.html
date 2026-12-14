@@ -46,8 +46,9 @@
   <div id="controls">
     <div><b>Quest controllers</b><br>
       Trigger (hold): web from that hand<br>
-      Grip: pull (reel in / yank enemy)<br>
-      B / Y: web-zip (kick if webbed to enemy)<br>
+      Yank a webbed hand toward you + let go: launch<br>
+      Grip / pull on an enemy web: yank him to you<br>
+      Both webs on an enemy: pull = zip kick, yank down = web slam, apart = throw<br>
       Thumbstick click: web-shot stun<br>
       Left stick: run / air steer, A: jump<br>
       Right stick: snap turn<br>
@@ -57,7 +58,9 @@
       Mouse: look (click to lock), Arrows also look<br>
       LMB / RMB (or Z / X): left / right web<br>
       WASD: run / air steer, Space: jump<br>
-      Shift: pull (reel / yank), C: web-zip / zip-kick<br>
+      Hold web + tap Shift + release: yank-launch<br>
+      Shift on an enemy web: yank him; both webs on him: Shift = zip kick, G = web slam, Shift+A/D = throw<br>
+      P / Tab: pause and progress<br>
       Q / E: left / right punch, R: uppercut<br>
       G: ground slam, F: web-shot stun<br>
       H: show/hide help during play</div>
@@ -68,7 +71,8 @@
   <div id="hpWrap"><div id="hp"></div></div>
   <div id="comboBox"><div id="comboN"></div><div id="mult"></div></div>
   <div id="help">
-    <b>LMB/RMB</b> (or <b>Z/X</b>) hold = left/right web &nbsp; <b>Shift</b> pull/yank &nbsp; <b>C</b> zip / zip-kick<br>
+    <b>LMB/RMB</b> (or <b>Z/X</b>) hold = left/right web &nbsp; <b>Shift</b> then release web = yank-launch (on a thug: yank him) &nbsp; <b>P</b> pause<br>
+    Both webs on a thug: <b>Shift</b> zip kick &nbsp; <b>G</b> web slam &nbsp; <b>Shift+A/D</b> swing throw<br>
     <b>WASD</b> move/steer &nbsp; <b>Space</b> jump / wall-jump &nbsp; <b>Arrows</b> or mouse look<br>
     <b>Q/E</b> punch &nbsp; <b>R</b> uppercut (launch) &nbsp; <b>G</b> ground slam &nbsp; <b>F</b> web-shot stun &nbsp; <b>H</b> toggle this help
   </div>
@@ -82,6 +86,10 @@ import { EffectComposer } from './vendor/addons/postprocessing/EffectComposer.js
 import { RenderPass } from './vendor/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from './vendor/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from './vendor/addons/postprocessing/OutputPass.js';
+import { People } from './js/people/people.js';
+import { Vehicles } from './js/vehicles.js';
+import { makeSuitHand, loadHands } from './js/people/hands.js';
+import { Characters, makeCriminal } from './js/people/characters.js';
 
 // ---------------------------------------------------------------- tuning
 const T = {
@@ -92,6 +100,7 @@ const T = {
   webK: 30, webDamp: 3, webMaxStretch: 1.08, softSpeed: 30,
   swingPump: 6, releaseBoost: 4, releaseUp: 4, groundClearance: 2.0, releaseKickWindow: 0.8,
   reelSpeed: 22, reelAccel: 34, pullGain: 1.8, zipSpeed: 34,
+  yankSpeed: 2.7, yankWindow: 0.3, yankRopeBlend: 0.25, yankGain: 2.6, yankMin: 7, yankMax: 17,   // yank-launch (see yankLaunch)
   wallRunMinSpeed: 7, wallRunGravity: 0.15, climbSpeed: 7,
   punchSpeed: 2.0, uppercutSpeed: 2.3, slamHandSpeed: 2.6, slamHandSpeedGround: 4.0, punchCooldown: 0.16,
   fistRadius: 0.16, punchAssistRange: 2.6, lungeRange: 8, lungeSpeed: 17,
@@ -624,156 +633,14 @@ function updateStreetSets(px, pz) {
   for (const s of sets) s.update(px, pz, Q.propR);
 }
 
-// ---------------------------------------------------------------- traffic
-// Vehicle types (local +x = forward). Vertex attribute `paint` = 1 marks body panels that take the per-car colour;
-// lights use vertex colours > 1 so they read as lit (and bloom on High).
-function vpart(geo, hex, x, y, z, paint = 0, bright = 1) {
-  const g = part(geo, hex, x, y, z, 0, bright), n = g.attributes.position.count;
-  g.setAttribute('paint', new THREE.BufferAttribute(new Float32Array(n).fill(paint), 1));
-  return g;
-}
-const GLASS = 0x2a3846, TIRE = 0x141414, CHROME = 0x8a8d90;
-// box with its top face pulled in along x (length) and z (width): sloped windscreen + rear window
-function cab(l, h, w, kx = 0.62, kz = 0.9) { const g = new THREE.BoxGeometry(l, h, w), a = g.attributes.position;
-  for (let i = 0; i < a.count; i++) if (a.getY(i) > 0) { a.setX(i, a.getX(i) * kx); a.setZ(i, a.getZ(i) * kz); } g.computeVertexNormals(); return g; }
-const wheels = (xs, z, r = 0.34) => xs.flatMap(x => [vpart(Cyl(r, r, 0.26, 12).rotateX(Math.PI / 2), TIRE, x, r, z), vpart(Cyl(r, r, 0.26, 12).rotateX(Math.PI / 2), TIRE, x, r, -z),
-  vpart(Cyl(r * 0.55, r * 0.55, 0.28, 10).rotateX(Math.PI / 2), 0x9a9da0, x, r, z), vpart(Cyl(r * 0.55, r * 0.55, 0.28, 10).rotateX(Math.PI / 2), 0x9a9da0, x, r, -z)]);
-const lights = (xf, xr, y, z) => [vpart(Box(0.05, 0.14, 0.34), 0xfff4dd, xf, y, z, 0, 3), vpart(Box(0.05, 0.14, 0.34), 0xfff4dd, xf, y, -z, 0, 3),
-  vpart(Box(0.05, 0.14, 0.38), 0xff2010, xr, y, z, 0, 2.2), vpart(Box(0.05, 0.14, 0.38), 0xff2010, xr, y, -z, 0, 2.2)];
-const shadowQuad = (l, w) => vpart(Box(l, 0.01, w), 0x000000, 0, 0.02, 0);
-const VEH = [
-  { id: 'sedan', len: 4.6, w: 1.85, h: 1.45, p: 0.34, geo: [vpart(cab(4.6, 0.6, 1.82, 0.97, 0.96), 0xffffff, 0, 0.62, 0, 1), vpart(cab(2.6, 0.5, 1.66), GLASS, -0.25, 1.17, 0), vpart(Box(1.5, 0.06, 1.46), 0xffffff, -0.25, 1.44, 0, 1),
-    vpart(Box(0.1, 0.22, 1.7), CHROME, 2.3, 0.5, 0), ...lights(2.3, -2.3, 0.75, 0.62), ...wheels([1.4, -1.4], 0.85), shadowQuad(4.8, 2.0)] },
-  { id: 'taxi', len: 4.7, w: 1.85, h: 1.65, p: 0.3, geo: [vpart(cab(4.7, 0.62, 1.84, 0.97, 0.96), 0xf2b705, 0, 0.63, 0), vpart(cab(2.7, 0.52, 1.68), GLASS, -0.2, 1.2, 0), vpart(Box(1.6, 0.06, 1.48), 0xf2b705, -0.2, 1.48, 0),
-    vpart(Box(0.62, 0.2, 0.26), 0xf4f0e0, -0.2, 1.62, 0, 0, 1.4), vpart(Box(4.72, 0.06, 0.04), 0x111111, 0, 0.78, 0.93), vpart(Box(4.72, 0.06, 0.04), 0x111111, 0, 0.78, -0.93),
-    ...lights(2.35, -2.35, 0.76, 0.62), ...wheels([1.45, -1.45], 0.86), shadowQuad(4.9, 2.0)] },
-  { id: 'suv', len: 4.9, w: 1.98, h: 1.85, p: 0.22, geo: [vpart(Box(4.9, 0.85, 1.96), 0xffffff, 0, 0.78, 0, 1), vpart(cab(3.5, 0.62, 1.84, 0.82, 0.94), GLASS, -0.4, 1.51, 0), vpart(Box(2.8, 0.07, 1.7), 0xffffff, -0.5, 1.85, 0, 1),
-    ...lights(2.45, -2.45, 0.95, 0.68), ...wheels([1.55, -1.55], 0.9, 0.38), shadowQuad(5.1, 2.1)] },
-  { id: 'van', len: 6.2, w: 2.1, h: 2.9, p: 0.1, geo: [vpart(Box(1.7, 1.25, 2.0), 0xffffff, 2.2, 1.05, 0, 1), vpart(Box(0.9, 0.6, 1.9), GLASS, 2.55, 1.6, 0), vpart(Box(4.4, 2.45, 2.1), 0xe8e8e4, -0.8, 1.65, 0),
-    vpart(Box(4.42, 0.4, 2.12), 0x8a1a12, -0.8, 1.2, 0), ...lights(3.05, -3.02, 0.85, 0.75), ...wheels([2.2, -1.6, -2.4], 0.92, 0.42), shadowQuad(6.4, 2.2)] },
-  { id: 'bus', len: 12, w: 2.55, h: 3.1, p: 0.06, geo: [vpart(Box(12, 2.2, 2.55), 0xf2f2ee, 0, 1.6, 0), vpart(Box(11.2, 0.95, 2.57), GLASS, -0.2, 2.05, 0), vpart(Box(12.02, 0.32, 2.57), 0x1f4fa8, 0, 0.95, 0),
-    vpart(Box(0.05, 1.3, 2.3), GLASS, 6.0, 1.9, 0), vpart(Box(11.5, 0.3, 2.2), 0xd8d8d0, 0, 2.85, 0), vpart(Box(0.06, 0.25, 1.4), 0xffa020, 6.02, 2.55, 0, 0, 2.5),
-    ...lights(6.02, -6.02, 0.75, 1.0), ...wheels([4.0, -3.4], 1.05, 0.5), shadowQuad(12.2, 2.7)] },
-];
-const PAINT = [0xe8e8e6, 0x161819, 0x9ea2a6, 0x1d2f55, 0x7a1414, 0x2f4a3a, 0x50565c, 0xc8c2b0];
-const carMat = Q.std ? new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.32, metalness: 0.35, envMap }) : new THREE.MeshLambertMaterial({ vertexColors: true });
-if (Q.std) buildingMats.push(carMat);
-carMat.onBeforeCompile = sh => {
-  sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float paint;')
-    .replace('#include <color_vertex>', 'vColor = vec4(color, 1.0);\n#ifdef USE_INSTANCING_COLOR\n  if (paint > 0.5) vColor.rgb *= instanceColor.rgb;\n#endif');
-};
-const vehMeshes = VEH.map(t => {
-  const m = new THREE.InstancedMesh(mergeGeometries(t.geo), carMat, Q.cars);
-  m.count = 0; m.frustumCulled = false; m.castShadow = Q.shadow > 0; m.setColorAt(0, new THREE.Color(1, 1, 1)); scene.add(m); return m;
-});
-const cars = [];
-const latOf = (axis, dir, line) => axis === 0 ? line - dir * 2.3 : line + dir * 2.3;   // right-hand lane
-const crossIdx = c => Math.round((c + HALF) / PITCH);
+// ---------------------------------------------------------------- traffic (js/vehicles.js: baked car models, traffic AI, parked cars, police)
 let lastFightT = -99; const lastFight = new V3();
-function spawnCar(c, near) {
-  const R0 = near ? 60 : 0, R1 = near ? 150 : HALF;
-  for (let t = 0; t < 20; t++) {
-    c.axis = Math.random() < 0.5 ? 0 : 1; c.dir = Math.random() < 0.5 ? 1 : -1;
-    const ref = c.axis === 0 ? P.p.x : P.p.z, refS = c.axis === 0 ? P.p.z : P.p.x;
-    c.line = clamp(Math.round((ref + rand(-R1, R1) + HALF) / PITCH), 0, N) * PITCH - HALF;
-    c.s = clamp(refS + rand(-R1, R1), -HALF + 8, HALF - 8);
-    const lat = latOf(c.axis, c.dir, c.line), x = c.axis === 0 ? lat : c.s, z = c.axis === 0 ? c.s : lat;
-    if (Math.hypot(x - P.p.x, z - P.p.z) < R0) continue;
-    let clear = true; for (const o of cars) if (o !== c && o.alive && o.axis === c.axis && o.line === c.line && o.dir === c.dir && Math.abs(o.s - c.s) < 14) clear = false;
-    if (clear) break;
-  }
-  c.v = 0; c.turn = null; c.knock = 0; c.alive = true; c.yaw = null;
-}
-{
-  const rnd = mulberry32(99);
-  for (let i = 0; i < Q.cars; i++) {
-    let r = rnd(), ti = 0; for (; ti < VEH.length - 1; ti++) { r -= [0.34, 0.3, 0.2, 0.1, 0.06][ti]; if (r < 0) break; }
-    const c = { type: ti, idx: 0, vmax: ti === 4 ? 8 : 9 + rnd() * 4, color: new THREE.Color(PAINT[Math.floor(rnd() * PAINT.length)]), x: 0, z: 0, alive: false };
-    cars.push(c);
-  }
-}
-let carsInit = false;
-function chooseTurn(c, nextC) {
-  // heading (hx, hz); right = (-hz, hx)
-  const hx = c.axis === 1 ? c.dir : 0, hz = c.axis === 0 ? c.dir : 0;
-  const opts = [];
-  const lat = latOf(c.axis, c.dir, c.line);
-  const canStraight = Math.abs(nextC + c.dir * PITCH) <= HALF + 1;
-  if (canStraight) opts.push([null, 0.6]);
-  for (const [nx, nz, w] of [[-hz, hx, 0.25], [hz, -hx, 0.15]]) {   // right, left
-    const ndir = c.axis === 0 ? nx : nz;           // new axis = 1 - axis; its dir is the heading component along it
-    // after turning, the car runs along the street nextC from its current lateral position: needs room ahead
-    if (Math.abs(lat + ndir * PITCH * 0.6) <= HALF + 1) opts.push([{ dir: ndir }, w]);
-  }
-  if (!opts.length) return { dir: -c.dir, uturn: true };
-  let s = 0; for (const o of opts) s += o[1]; let r = Math.random() * s;
-  for (const o of opts) { r -= o[1]; if (r <= 0) return o[0]; }
-  return opts[0][0];
-}
-const _cm = new THREE.Matrix4(), _cq = new THREE.Quaternion(), _cs = new V3(1, 1, 1), _cp = new V3(), _ce = new THREE.Euler();
-function updateCars(dt) {
-  if (SHOWCASE) return;
-  if (!carsInit) { for (const c of cars) spawnCar(c, false); carsInit = true; }
-  const cnt = VEH.map(() => 0);
-  for (const c of cars) {
-    const T0 = VEH[c.type];
-    // recycle cars far from the player into lanes near the player (keeps traffic dense where you are)
-    if (Math.hypot(c.x - P.p.x, c.z - P.p.z) > 180) spawnCar(c, true);
-    const lat = latOf(c.axis, c.dir, c.line);
-    const nextC = -HALF + PITCH * (c.dir > 0 ? Math.floor((c.s + HALF) / PITCH + 1e-3) + 1 : Math.ceil((c.s + HALF) / PITCH - 1e-3) - 1);
-    const ixN = c.axis === 0 ? crossIdx(c.line) : crossIdx(nextC), izN = c.axis === 0 ? crossIdx(nextC) : crossIdx(c.line);
-    const stopS = nextC - c.dir * (ROAD + 3.9 + T0.len / 2);
-    const dStop = (stopS - c.s) * c.dir;
-    let vt = c.vmax; c.atRed = false; c.nextC = nextC;
-    if (dStop > -0.5 && Math.abs(nextC) <= HALF + 1) {
-      const st = sigState(ixN, izN, c.axis, worldT);
-      c.atRed = st === 2 && dStop < 3;   // first in the queue at a red light (test hook)
-      if (st === 2 || (st === 1 && dStop > 7)) vt = Math.min(vt, Math.sqrt(Math.max(0, dStop) * 2 * 5));
-    }
-    // follow the car ahead in the same lane, stop for people / thugs / the player in front
-    const x = c.axis === 0 ? lat : c.s, z = c.axis === 0 ? c.s : lat;
-    for (const o of cars) {
-      if (o === c || o.axis !== c.axis || o.line !== c.line || o.dir !== c.dir) continue;
-      const gap = (o.s - c.s) * c.dir - (VEH[o.type].len + T0.len) / 2;
-      if (gap > -1 && gap < 30) vt = Math.min(vt, Math.max(0, (gap - 2.2) * 1.3));
-    }
-    const ahead = (px, pz) => { const al = ((c.axis === 0 ? pz - z : px - x) * c.dir) - T0.len / 2, sd = c.axis === 0 ? px - x : pz - z; return al > -0.5 && al < 7 && Math.abs(sd) < 1.7; };
-    if (P.p.y < 3 && ahead(P.p.x, P.p.z)) vt = 0;
-    for (const e of enemies) if (e.alive && e.p.y < 2 && ahead(e.p.x, e.p.z)) { vt = 0; break; }
-    for (const p of peds) if (p.cross && ahead(p.x, p.z)) { vt = 0; break; }
-    if (c.knock > 0) { c.knock -= dt; vt = 0; }
-    c.v += (vt - c.v) * Math.min(1, dt * (vt < c.v ? 5 : 1.0));
-    const prevS = c.s;
-    c.s += c.v * c.dir * dt;
-    // turning: decide at the stop line, execute when we reach the lateral coordinate of the new lane
-    if ((stopS - prevS) * c.dir > 0 && (stopS - c.s) * c.dir <= 0 && !c.turn) c.turn = Object.assign({ at: nextC }, chooseTurn(c, nextC) || { straight: true });
-    if (c.turn && !c.turn.straight) {
-      if (c.turn.uturn) { c.dir = -c.dir; c.turn = null; }
-      else {
-        const nAxis = 1 - c.axis, trig = latOf(nAxis, c.turn.dir, c.turn.at);
-        if ((trig - prevS) * c.dir >= 0 && (trig - c.s) * c.dir <= 0) { const newS = lat; c.axis = nAxis; c.dir = c.turn.dir; c.line = c.turn.at; c.s = newS; c.turn = null; }
-      }
-    } else if (c.turn && (c.s - c.turn.at) * c.dir > ROAD + 2) c.turn = null;
-    if (Math.abs(c.s) > HALF + 3) { c.dir = -c.dir; c.s = clamp(c.s, -HALF - 3, HALF + 3); }   // safety: never leave the grid
-    // player interaction: landing on / slamming into a car stops it and bounces the player
-    const nlat = latOf(c.axis, c.dir, c.line);
-    c.x = c.axis === 0 ? nlat : c.s; c.z = c.axis === 0 ? c.s : nlat;
-    const lx = c.axis === 0 ? P.p.z - c.z : P.p.x - c.x, lz = c.axis === 0 ? P.p.x - c.x : P.p.z - c.z;
-    if (Math.abs(lx) < T0.len / 2 + 0.3 && Math.abs(lz) < T0.w / 2 + 0.3 && P.p.y < T0.h + 0.3) {
-      if (c.knock <= 0) { c.knock = 3; c.bump = 1; burst(_cp.set(P.p.x, T0.h, P.p.z), 14, 0xffffff, 4); Sfx.hit && Sfx.hit(0.6); }
-      if (P.v.y < 0) { P.p.y = T0.h + 0.05; P.v.y = Math.max(6, -P.v.y * 0.5); }
-    }
-    // yaw eases toward the heading (smooths the 90-degree lane switch at turns)
-    const tyaw = c.axis === 0 ? (c.dir > 0 ? -Math.PI / 2 : Math.PI / 2) : (c.dir > 0 ? 0 : Math.PI);
-    if (c.yaw === null) c.yaw = tyaw;
-    let dy = tyaw - c.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); c.yaw += dy * Math.min(1, dt * 7);
-    c.bump = Math.max(0, (c.bump || 0) - dt * 1.5);
-    const m = vehMeshes[c.type], k = cnt[c.type]++;
-    _ce.set(Math.sin(worldT * 25) * 0.04 * c.bump, c.yaw, Math.sin(worldT * 19) * 0.05 * c.bump, 'YXZ');
-    _cm.compose(_cp.set(c.x, 0, c.z), _cq.setFromEuler(_ce), _cs); m.setMatrixAt(k, _cm); m.setColorAt(k, c.color);
-  }
-  vehMeshes.forEach((m, i) => { m.count = cnt[i]; m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; });
-}
+const VS = new Vehicles({ scene, Q, quality: QUALITY, low: LOW, manager: LM, maxAniso, buildingMats, camera, city: { N, PITCH, HALF, ROAD, CURB_H }, sigState,
+  worldT: () => worldT, player: () => P, enemies: () => enemies, peds: () => peds, sfx: () => Sfx, burst: (p, n, h, s) => burst(p, n, h, s),
+  showcase: new URLSearchParams(location.search).get('showcase') === 'cars' ? 'cars' : null, label: (t, x, y, z) => labelSprite(t, x, y, z) });
+const cars = VS.cars;
+let vsWarned = false;
+function updateCars(dt) { try { VS.update(dt); } catch (e) { if (!vsWarned) { vsWarned = true; console.warn('vehicles update failed (traffic paused, game continues):', e); } } }
 
 // ---------------------------------------------------------------- pedestrians
 // Low-poly people with a procedural walk cycle done in the vertex shader (attribute `limb` + per-instance phase /
@@ -824,7 +691,8 @@ const PED_O = 6.3;   // sidewalk walking line, metres from the street centre lin
 {
   const rnd = mulberry32(777);
   for (let i = 0; i < Q.peds; i++) {
-    peds.push({ x: 0, z: 0, yaw: 0, phase: rnd() * 6.28, speed: 1.15 + rnd() * 0.5, h: 0.92 + rnd() * 0.16, panic: 0, cross: false, wait: 0, alive: false });
+    peds.push({ x: 0, z: 0, yaw: 0, phase: rnd() * 6.28, speed: 1.15 + rnd() * 0.5, h: 0.92 + rnd() * 0.16, panic: 0, cross: false, wait: 0, alive: false,
+      stand: rnd() < 0.13, pause: 0, idleClip: ['Idle', 'Phone', 'Talk', 'Phone', 'FoldArms', 'Idle'][i % 6] });
     pedMesh.setColorAt(i, new THREE.Color(SHIRTS[Math.floor(rnd() * SHIRTS.length)]).offsetHSL(0, 0, rnd() * 0.1 - 0.05));
   }
 }
@@ -842,6 +710,12 @@ function spawnPed(p, near) {
   p.x = a[0] + (b[0] - a[0]) * t; p.z = a[1] + (b[1] - a[1]) * t;
   p.tk = (p.k + p.cw + 4) % 4; p.tx = b[0]; p.tz = b[1]; p.cross = false; p.wait = 0; p.alive = true;
   p.lane = (p.cw > 0 ? -0.3 : 0.3);
+  if (p.stand) {   // people standing around (phone, waiting, chatting): off the walking line, toward the shop fronts
+    const cxB = -HALF + (p.bi + 0.5) * PITCH, czB = -HALF + (p.bj + 0.5) * PITCH;
+    if (Math.abs(b[0] - a[0]) > Math.abs(b[1] - a[1])) { const s = Math.sign(czB - p.z); p.z += s * 1.3; p.yaw = s > 0 ? Math.PI : 0; }
+    else { const s = Math.sign(cxB - p.x); p.x += s * 1.3; p.yaw = s > 0 ? -Math.PI / 2 : Math.PI / 2; }
+    p.yaw += (Math.random() - 0.5) * 0.8;
+  }
 }
 let pedsInit = false;
 const _pm = new THREE.Matrix4(), _pq = new THREE.Quaternion(), _ps = new V3(), _pp = new V3();
@@ -872,7 +746,9 @@ function updatePeds(dt) {
   for (let i = 0; i < peds.length; i++) {
     const p = peds[i];
     if (Math.hypot(p.x - P.p.x, p.z - P.p.z) > 120) spawnPed(p, true);
-    let spd = p.speed, moving = true;
+    let spd = p.speed, moving = !p.stand;
+    if (p.pause > 0) { p.pause -= dt; moving = false; }
+    else if (moving && !p.cross && p.wait <= 0 && Math.random() < dt * 0.012) p.pause = 4 + Math.random() * 7;   // stops to check the phone
     const near = fight && Math.hypot(p.x - lastFight.x, p.z - lastFight.z) < 24;
     p.panic += ((near ? 1 : 0) - p.panic) * Math.min(1, dt * 4);
     if (p.wait > 0) {
@@ -884,7 +760,7 @@ function updatePeds(dt) {
     if (near && moving) {   // flee along the sidewalk, away from the fight
       spd = 4.2;
       if ((lastFight.x - p.x) * dx + (lastFight.z - p.z) * dz > 0 && !p.cross) { p.cw = -p.cw; p.tk = (p.tk + 2 * p.cw + 8) % 4; const t = cornerPos(p.bi, p.bj, (p.k + p.cw + 4) % 4); p.tk = (p.k + p.cw + 4) % 4; p.tx = t[0]; p.tz = t[1]; dx = p.tx - p.x; dz = p.tz - p.z; d = Math.hypot(dx, dz); }
-    } else if (near && !moving) { moving = true; p.wait = 0; p.pending = null; p.tk = (p.k + p.cw + 4) % 4; const t = cornerPos(p.bi, p.bj, p.tk); p.tx = t[0]; p.tz = t[1]; dx = p.tx - p.x; dz = p.tz - p.z; d = Math.hypot(dx, dz); }
+    } else if (near && !moving) { moving = true; p.wait = 0; p.pause = 0; p.stand = false; p.pending = null; p.tk = (p.k + p.cw + 4) % 4; const t = cornerPos(p.bi, p.bj, p.tk); p.tx = t[0]; p.tz = t[1]; dx = p.tx - p.x; dz = p.tz - p.z; d = Math.hypot(dx, dz); }
     if (moving) {
       if (d < 0.3) pedNext(p);
       else { const st = Math.min(d, spd * dt); p.x += dx / d * st; p.z += dz / d * st; p.yaw = Math.atan2(dx, dz); p.phase += st * 4.4; }
@@ -893,10 +769,68 @@ function updatePeds(dt) {
     const l = ((p.x + HALF) % PITCH + PITCH) % PITCH, m = ((p.z + HALF) % PITCH + PITCH) % PITCH;
     const inRoad = Math.min(l, PITCH - l) < ROAD || Math.min(m, PITCH - m) < ROAD;
     walkAttr.setXYZ(i, p.phase, moving ? Math.min(1.2, spd / 1.4) : 0, p.panic);
-    _pm.compose(_pp.set(p.x, inRoad ? 0 : CURB_H, p.z), _pq.setFromAxisAngle(UP, p.yaw), _ps.set(p.h, p.h, p.h));
+    p.y = inRoad ? 0 : CURB_H; p.moveSpd = moving ? spd : 0;
+    _pm.compose(_pp.set(p.x, p.y, p.z), _pq.setFromAxisAngle(UP, p.yaw), _ps.set(p.h, p.h, p.h));
     pedMesh.setMatrixAt(i, _pm);
   }
+  if (crowd) syncPeople();
   walkAttr.needsUpdate = true; pedMesh.instanceMatrix.needsUpdate = true;
+}
+
+// ---------------------------------------------------------------- people (js/people: Quaternius CC0 bodies + clothes)
+// The nearest pedestrians (up to PEOPLE_Q.near within PEOPLE_Q.r metres) are drawn as real animated people
+// (instanced, baked-animation skinning, LOD0 / LOD1); the rest stay the cheap shader figures above (animation LOD 2).
+const PEOPLE_Q = { low: { near: 36, r: 45, variants: 8, lod: 6 }, med: { near: 60, r: 60, variants: 14, lod: 8 }, high: { near: 80, r: 75, variants: 20, lod: 9 } }[QUALITY];
+let crowd = null, peopleReady = false;
+const _camW = new V3(), _near = [];
+People.load('./assets/people/').then(() => {
+  const t0 = performance.now();
+  crowd = People.crowd(scene, { shadow: Q.shadow > 0, shadowLod1: QUALITY === 'high', lodDist: PEOPLE_Q.lod, maxPerVariant: 64 });
+  const rng = People.mulberry(4242), base = [];
+  for (let i = 0; i < PEOPLE_Q.variants; i++) base.push(People.randomPed(rng));
+  peds.forEach((p, i) => { p.person = crowd.add(People.recolor(base[i % base.length], People.mulberry(1000 + i))); p.person.visible = false; });
+  setupShowPeople();
+  window.__peopleBuildMs = performance.now() - t0;
+  // hooks for the other modules (missions / crimes): see DESIGN.md "Module map / hooks"
+  const G = (window.game = window.game || {});
+  G.people = { People, crowd, spawn: (spec) => crowd.add(spec), criminal: People.criminal, burglar: People.burglar, police: People.police, randomPed: People.randomPed,
+    makeCriminal, anim: (e) => Characters.anim(e) };
+  // enemies become real criminals / burglars with the fighter animation controller (js/people/characters.js)
+  Characters.init(scene, { shadow: Q.shadow > 0 });
+  const envT = setInterval(() => { if (envMap || LOW) { clearInterval(envT); if (envMap) People.setEnvMap(envMap, 0.55); } }, 500);
+  return Characters.prewarm().then(() => loadHands('./assets/people/')).then(swapHands);
+}).catch(e => console.error('people failed to load', e)).finally(() => { peopleReady = true; });
+function syncPeople() {
+  camera.getWorldPosition(_camW);
+  _near.length = 0;
+  for (let i = 0; i < peds.length; i++) {
+    const p = peds[i], d2 = (p.x - _camW.x) ** 2 + (p.z - _camW.z) ** 2;
+    p.person.visible = false;
+    if (p.alive && d2 < PEOPLE_Q.r * PEOPLE_Q.r) _near.push([d2, i]);
+  }
+  _near.sort((a, b) => a[0] - b[0]);
+  for (let k = 0; k < Math.min(_near.length, PEOPLE_Q.near); k++) {
+    const i = _near[k][1], p = peds[i], o = p.person;
+    o.visible = true; o.pos.set(p.x, p.y, p.z); o.yaw = p.yaw; o.speed = p.moveSpd;
+    o.setBase(p.moveSpd > 0 ? 'loco' : p.wait > 0 ? 'Idle' : p.idleClip);
+    _pm.makeScale(0, 0, 0); pedMesh.setMatrixAt(i, _pm);
+  }
+}
+function swapHands() {
+  for (const h of hands) {
+    const old = h.mesh, nm = makeSuitHand(h.side > 0 ? 1 : -1);
+    nm.scale.copy(old.scale); nm.visible = old.visible; nm.position.copy(old.position); nm.quaternion.copy(old.quaternion);
+    scene.add(nm); scene.remove(old); h.mesh = nm;
+  }
+}
+const showPeople = [];
+function setupShowPeople() {
+  if (SHOWCASE !== 'people') return;
+  const rng = People.mulberry(7);
+  // criminals / burglar / police on the near sidewalk, a row of pedestrians behind them
+  const cast = [People.criminal(0, rng), People.criminal(1, rng), People.criminal(2, rng), People.burglar(rng), People.police(0, rng), People.police(2, rng)];
+  cast.forEach((s, i) => { const o = crowd.add(s); o.pos.set(16.4 + i * 1.05, 0, -1.2); o.yaw = 0; o.base = 'Idle'; o.baseT = i * 0.6; showPeople.push(o); });
+  for (let i = 0; i < 12; i++) { const o = crowd.add(People.randomPed(rng)); o.pos.set(13.2 + i * 1.0, 0, -3.4); o.yaw = 0; o.speed = o.spd = i % 3 === 0 ? 0 : 1.35; o.phase = (i * 0.37) % 1; if (i % 3 === 0) o.base = ['Phone', 'Idle', 'Talk', 'FoldArms'][(i / 3) % 4]; showPeople.push(o); }
 }
 let lensT = 0;
 function streetUpdate(dt, px, pz) {
@@ -905,6 +839,7 @@ function streetUpdate(dt, px, pz) {
   lensT -= dt; if (lensT <= 0) { lensT = 0.2; updateLenses(); }
   updateCars(dt); updatePeds(dt);
   if (SHOWCASE) showcaseUpdate(dt);
+  if (crowd) crowd.update(dt, camera);
 }
 
 // ---------------------------------------------------------------- showcase scenes (?showcase=props | cars | people)
@@ -942,28 +877,14 @@ if (SHOWCASE === 'props') {
   wl.position.set(6.5 + 0.43, 2.9, -1.5); wl.rotation.y = Math.PI / 2; scene.add(wl);
   
 }
-if (SHOWCASE === 'cars') {
-  const names = ['Sedan', 'Taxi', 'SUV', 'Box van', 'City bus'], cols = [0x7a1414, 0xffffff, 0x1d2f55, 0xffffff, 0xffffff];
-  let x = 5;
-  VEH.forEach((t, i) => { x += t.len / 2; showCars.push({ type: i, x, z: -2.3, yaw: 0.0, color: new THREE.Color(cols[i]) }); labelSprite(names[i], x, t.h + 0.9, -2.3); x += t.len / 2 + 1.6; });
-}
 if (SHOWCASE === 'people') {
   // five walking across the crosswalk of the intersection at (0, 0), three waiting at the corner
   for (let i = 0; i < 5; i++) showPeds.push({ x: -3.2 + i * 1.5, z: 5.6 + (i % 2) * 0.9, yaw: i % 2 ? Math.PI / 2 : -Math.PI / 2, walk: 1, phase: i * 1.3 });
   for (let i = 0; i < 3; i++) showPeds.push({ x: 5.8 + i * 0.7, z: 6.4 + (i % 2) * 0.6, yaw: -Math.PI / 2 + 0.3 * i, walk: 0, phase: 0 });
 }
-function showcaseUpdate(dt) {
-  if (SHOWCASE === 'cars') {
-    vehMeshes.forEach(m => { m.count = 0; });
-    const cnt = VEH.map(() => 0);
-    for (const c of showCars) {
-      const m = vehMeshes[c.type], k = cnt[c.type]++;
-      _cm.compose(_cp.set(c.x, 0, c.z), _cq.setFromAxisAngle(UP, c.yaw), _cs); m.setMatrixAt(k, _cm); m.setColorAt(k, c.color);
-    }
-    vehMeshes.forEach((m, i) => { m.count = cnt[i]; m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; });
-  } else vehMeshes.forEach(m => { m.count = 0; });
-  pedMesh.count = SHOWCASE === 'people' ? showPeds.length : 0;
-  if (SHOWCASE === 'people') {
+function showcaseUpdate(dt) {   // SHOWCASE === 'cars' is drawn by js/vehicles.js
+  pedMesh.count = SHOWCASE === 'people' && !crowd ? showPeds.length : 0;
+  if (SHOWCASE === 'people' && !crowd) {
     showPeds.forEach((p, i) => {
       p.phase += dt * 5.5 * p.walk;
       walkAttr.setXYZ(i, p.phase, p.walk, 0);
@@ -1276,6 +1197,7 @@ class Hand {
     this.reticle.renderOrder = 998; this.reticle.visible = false; scene.add(this.reticle);
     this.preview = { ok: false, enemy: null, point: new V3(), normal: new V3() };
     this.lastPunchT = -9;
+    this.yankT = -9; this.yankS = 0; this.yankV = new V3(); this.yankN = new V3();   // yank-launch tracking
   }
   edge(k) { return this[k] && !this.prev[k]; }
   released(k) { return !this[k] && this.prev[k]; }
@@ -1313,6 +1235,8 @@ const blobGeo = new THREE.IcosahedronGeometry(0.75, 1);
 const blobMat = new THREE.MeshLambertMaterial({ color: 0xf0f0f0, transparent: true, opacity: 0.85 });
 const THUG_COLORS = [0x3b3f8c, 0x7a2f2f, 0x2f6b3a, 0x6b4a2f, 0x4a4a4a, 0x6a2f6b];
 const enemies = [];
+const GH = (window.game = window.game || {});   // gameplay hooks (js/gameplay: missions, crimes, progression); see DESIGN.md "Module map / hooks"
+GH.vehicles = VS;   // js/vehicles.js: dispatchPolice(pos, opts), cancelPolice(id), cars, parked, counts(), headlights
 // static body parts (hoodie, legs, shoes, hood, head) merged into one vertex-coloured mesh per hoodie colour:
 // 1 draw call (+1 shadow) per thug instead of 7 (+7)
 const thugBodyGeos = THUG_COLORS.map(hc => {
@@ -1426,6 +1350,7 @@ function hitEnemy(e, move, dir, hand, scale = 1) {
     else if (hand && gameTime - hands[1 - hand.i].lastPunchT < 0.6) move = 'onetwo';
   }
   if (move === 'uppercut' && airborne) move = 'airjuggle';
+  if (GH.filterHit && GH.filterHit(e, move, hand) === false) return false;   // e.g. a brute blocking punches
   if (hand) hand.lastPunchT = gameTime;
   const M = MOVES[move];
   let dmg = M.dmg * scale;
@@ -1454,6 +1379,7 @@ function hitEnemy(e, move, dir, hand, scale = 1) {
     for (const h of hands) if (h.web.active && h.web.enemy === e) releaseWeb(h, true);
   }
   comboAdd(move, dmg, _v3.copy(e.center).add(_v4.set(0, 0.9, 0)), e.hp <= 0 ? 'K.O.' : null);
+  if (GH.onHit) GH.onHit(e, move, dmg);
   hitStop = Math.max(hitStop, move === 'webshot' ? 0.03 : M.heavy ? T.hitStopHeavy : T.hitStopLight);
   Sfx.punch(M.heavy);
   if (hand) pulse(hand.i, M.heavy ? 1 : 0.65, M.heavy ? 90 : 45); else { pulse(0, M.heavy ? 1 : 0.5, 70); pulse(1, M.heavy ? 1 : 0.5, 70); }
@@ -1559,6 +1485,7 @@ const shotGeo = new THREE.IcosahedronGeometry(0.16, 0), shotMat = new THREE.Mesh
 for (let i = 0; i < 8; i++) { const m = new THREE.Mesh(shotGeo, shotMat); m.visible = false; scene.add(m); shots.push({ m, p: new V3(), v: new V3(), t: 0, alive: false, target: null }); }
 function fireShot(h) {
   if (h.shotCd > 0) return; h.shotCd = 0.3;
+  if (GH.onFireShot && GH.onFireShot(h)) return;   // e.g. a charged Web Bomb replaces the shot
   const s = shots.find(o => !o.alive) || shots[0];
   s.alive = true; s.t = 0; s.p.copy(h.aimO); s.target = findEnemyInCone(h.aimO, h.aimD, 18, 60);
   s.v.copy(h.aimD).multiplyScalar(45); s.m.visible = true; s.hand = h;
@@ -1659,12 +1586,12 @@ function updatePlayer(dt) {
     } else {
       P.v.addScaledVector(_wish, (anyWeb ? T.airControlSwing : T.airControl) * dt);
     }
-    // webs: elastic pendulum constraint
+    // webs: elastic pendulum constraints. Spring / damping / pump per rope; the hard length limits of two ropes are
+    // solved together below (Gauss-Seidel), so hanging between two buildings and V-swings stay stable (no reel-in).
+    let nW = 0; for (const h of hands) if (h.web.active && h.web.kind === 'building') nW++;
     for (const h of hands) {
       const w = h.web; if (!w.active || w.kind !== 'building') continue;
       _v1.subVectors(chest, w.anchor); let dist = _v1.length(); const n = _v1.divideScalar(Math.max(dist, 1e-3));
-      // grip: reel in
-      if (h.grip) { w.rest = Math.max(T.webMinRest, w.rest - T.reelSpeed * dt); P.v.addScaledVector(n, -T.reelAccel * dt); }
       // Untangled-style hand-over-hand pull: yanking the controller away from the anchor shortens the rope and adds speed
       const away = h.velS.dot(n);
       if (away > 1.2) {
@@ -1676,18 +1603,22 @@ function updatePlayer(dt) {
       const clear = w.anchor.y - T.groundClearance;
       if (!P.grounded && w.rest > clear && clear > T.webMinRest) w.rest += (clear - w.rest) * Math.min(1, dt * 6);
       if (dist > w.rest) {
-        const vr = P.v.dot(n);
-        P.v.addScaledVector(n, -(T.webK * (dist - w.rest) + T.webDamp * Math.max(vr, 0)) * dt);
-        const lim = w.rest * T.webMaxStretch;
-        if (dist > lim) { P.p.addScaledVector(n, lim - dist); const vr2 = P.v.dot(n); if (vr2 > 0) P.v.addScaledVector(n, -vr2); }
+        const vr = P.v.dot(n);   // two ropes: a little damping of inward bounce too, so a two-rope hang settles
+        P.v.addScaledVector(n, -(T.webK * (dist - w.rest) + T.webDamp * Math.max(vr, 0) + (nW > 1 ? 1.5 * Math.min(vr, 0) : 0)) * dt);
       }
-      // swing pump: extra tangential acceleration near the bottom of the arc
+      // swing pump: extra tangential acceleration near the bottom of the arc (shared between ropes: no double energy)
       if (!P.grounded && n.y < 0) {
         _v2.copy(P.v).addScaledVector(n, -P.v.dot(n));
         const ts = _v2.length();
-        if (ts > 1) P.v.addScaledVector(_v2, T.swingPump * (-n.y) * dt / ts);
+        if (ts > 1) P.v.addScaledVector(_v2, T.swingPump * (-n.y) * dt / ts / nW);
       }
-      if (w.anchor.y < chest.y - 3 && P.grounded) { /* web anchored below - still usable as reel */ }
+    }
+    // hard length limits (108% of rest), solved jointly for both ropes
+    for (let it = 0; nW && it < (nW > 1 ? 4 : 1); it++) for (const h of hands) {
+      const w = h.web; if (!w.active || w.kind !== 'building') continue;
+      _v1.set(P.p.x, P.p.y + 1.2, P.p.z).sub(w.anchor); const dist = _v1.length(); if (dist < 1e-3) continue; _v1.divideScalar(dist);
+      const lim = w.rest * T.webMaxStretch;
+      if (dist > lim) { P.p.addScaledVector(_v1, lim - dist); const vr2 = P.v.dot(_v1); if (vr2 > 0) P.v.addScaledVector(_v1, -vr2); }
     }
     P.v.multiplyScalar(1 - T.airDrag * dt);
   }
@@ -1759,10 +1690,10 @@ function collidePlayer(dt) {
 
 // ---------------------------------------------------------------- enemy update
 function updateEnemy(e, dt) {
-  if (!e.alive) { e.respawnT -= dt; if (e.respawnT <= 0) spawnEnemy(e); return; }
+  if (!e.alive) { if (GH.noAmbient) return; e.respawnT -= dt; if (e.respawnT <= 0) spawnEnemy(e); return; }
   e.flash -= dt; e.hitCd -= dt; e.webbedT -= dt; e.yankT -= dt; e.juggleT -= dt; e.attackCd -= dt; e.swingT -= dt;
   let g = T.gravity * (e.juggleT > 0 ? T.juggleGravity : 1);
-  if (e.state === 'dead') { e.deadT += dt; if (e.deadT > 1.6) { const s = Math.max(0, 1 - (e.deadT - 1.6) / 0.35); e.g.scale.setScalar(s); if (s <= 0) { e.alive = false; e.g.visible = false; e.respawnT = 2.5; } } }
+  if (e.state === 'dead') { e.deadT += dt; if (e.deadT > 1.6 && !e.hold) { const s = Math.max(0, 1 - (e.deadT - 1.6) / 0.35); e.g.scale.setScalar(s); if (s <= 0) { e.alive = false; e.g.visible = false; e.respawnT = 2.5; } } }
   if (e.state === 'ai' && e.webbedT <= 0) aiStep(e, dt);
   else if (e.grounded) { const f = Math.exp(-(e.webbedT > 0 ? 12 : 6) * dt); e.v.x *= f; e.v.z *= f; }
   if (e.state === 'yanked') { e.yankFly -= dt; _v1.subVectors(e.center, chest); if (e.yankFly <= 0 || _v1.length() < 1.3) { e.v.multiplyScalar(0.12); e.state = 'hit'; e.hitstun = 0.9; e.juggleT = 0.8; } }
@@ -1800,6 +1731,7 @@ function updateEnemy(e, dt) {
   e.center.set(e.p.x, e.p.y + 0.9, e.p.z);
 }
 function aiStep(e, dt) {
+  if (e.ai && e.ai(e, dt)) return;   // custom behaviour (js/gameplay: staged, flee, gunner, boss); false = default chase
   const dx = P.p.x - e.p.x, dz = P.p.z - e.p.z, distH = Math.hypot(dx, dz), dy = P.p.y - e.p.y;
   const engage = distH < T.enemyAggro && Math.abs(dy) < 3.5 && (e.roof < 0 || P.roof === e.roof || distH < 6);
   let tx = 0, tz = 0;
@@ -1810,14 +1742,14 @@ function aiStep(e, dt) {
       _v1.set(dx, 0, dz).normalize(); e.v.addScaledVector(_v1, 4);
       if (distH < 2.2 && Math.abs(dy) < 1.8) {
         if (Math.hypot(P.v.x, P.v.z) > T.dodgeSpeed || P.zip || P.lunge || P.p.y - e.p.y > 1.0) { /* dodged */ }
-        else hurtPlayer(T.enemyDamage, _v1);
+        else hurtPlayer(T.enemyDamage * (e.dmg || 1), _v1);
       }
     }
   } else if (engage) {
     const ty = Math.atan2(dx, dz); let dyaw = ty - e.yaw; dyaw = Math.atan2(Math.sin(dyaw), Math.cos(dyaw)); e.yaw += dyaw * Math.min(1, dt * 8);
-    if (distH > 1.6) { tx = dx / distH * T.enemySpeed; tz = dz / distH * T.enemySpeed; }
+    if (distH > 1.6) { tx = dx / distH * T.enemySpeed * (e.spd || 1); tz = dz / distH * T.enemySpeed * (e.spd || 1); }
     else if (e.attackCd <= 0 && !enemies.some(o => o.alive && o.windup > 0)) {
-      e.windup = T.enemyWindup;
+      e.windup = T.enemyWindup * (e.wind || 1);
       if (distH < 8) { Sfx.sense(); flash.sense = 0.4; pulse(0, 0.25, 30); pulse(1, 0.25, 30); }
     }
   } else {
@@ -2025,16 +1957,46 @@ function placeVRHands() {
 }
 
 // ---------------------------------------------------------------- shared per-frame hand actions
+// YANK-LAUNCH: while a web holds a building, a fast pull of that hand toward the body (VR: > T.yankSpeed along the
+// rope; desktop: tap Shift) followed by releasing the trigger within T.yankWindow flings you the way you yanked:
+// 75% the reverse of the hand's yank velocity, 25% rope tension, ADDED to your momentum (no homing to the anchor).
+// Both hands = a stronger, averaged launch (the second release within 0.15 s adds 60%).
+let lastLaunchT = -9;
+function yankLaunch(h) {
+  _v2.copy(h.yankV).negate().normalize().multiplyScalar(1 - T.yankRopeBlend).addScaledVector(_v3.copy(h.yankN).negate(), T.yankRopeBlend);
+  if (_v2.lengthSq() < 1e-6) return false; _v2.normalize();
+  let imp = clamp((h.yankS - T.yankSpeed) * T.yankGain + T.yankMin, T.yankMin, T.yankMax);
+  const both = gameTime - lastLaunchT < 0.15; if (both) imp *= 0.6;
+  P.v.addScaledVector(_v2, imp); P.grounded = false; P.onWall = false; P.slamming = false;
+  lastLaunchT = gameTime; h.yankT = -9;
+  if (hitLog.length < 400) hitLog.push(gameTime.toFixed(2) + ' yanklaunch h' + h.i + ' imp ' + imp.toFixed(1) + (both ? ' both' : ''));
+  Sfx.whoosh(); Sfx.zip(); pulse(0, 0.9, 70); pulse(1, 0.9, 70);
+  if (GH.onLaunch) GH.onLaunch(_v2, imp, both);   // speed lines (js/gameplay)
+  return true;
+}
 function handActions() {
   for (const h of hands) {
     const w = h.web;
     if (h.edge('trigger')) fireWeb(h);
-    if (h.released('trigger')) releaseWeb(h);
+    if (w.active && w.kind === 'building') {   // track yanks on this rope
+      _v1.subVectors(chest, w.anchor).normalize();
+      const tow = mode === 'desktop' ? (h.edge('grip') ? T.yankSpeed + 3 : 0) : h.velS.dot(_v1);   // + = hand moving toward the body
+      if (tow > T.yankSpeed && (tow > h.yankS || gameTime - h.yankT > 0.12)) {
+        h.yankS = tow; h.yankN.copy(_v1);
+        if (mode === 'desktop') { _v4.copy(camFwd); _v4.y = 0; _v4.normalize(); h.yankV.copy(_v4).multiplyScalar(0.8).add(_v5.set(0, 0.6, 0)).multiplyScalar(-tow); }   // desktop: flings forward-up where you look
+        else h.yankV.copy(h.velS);
+      }
+      if (tow > T.yankSpeed) h.yankT = gameTime;
+    }
+    if (h.released('trigger')) {
+      if (w.active && w.kind === 'building' && gameTime - h.yankT < (mode === 'desktop' ? 0.5 : T.yankWindow) && yankLaunch(h)) releaseWeb(h, true);
+      else releaseWeb(h);
+    }
     if (w.active && w.kind === 'enemy') {
       if (!w.enemy || !w.enemy.alive || w.enemy.state === 'dead') releaseWeb(h, true);
+      else if (GH.webCombo && GH.webCombo(h)) { /* both webs on one enemy: zip kick / web slam / swing throw (js/gameplay/webcombo.js) */ }
       else if (h.edge('grip') || (h.grip && h.velS.dot(_v1.subVectors(w.enemy.center, h.pos).normalize()) < -1.5)) yankEnemy(h);
     }
-    if (h.edge('face') && w.active) startZip(h);
     if (h.edge('click')) fireShot(h);
     h.prev.trigger = h.trigger; h.prev.grip = h.grip; h.prev.face = h.face; h.prev.click = h.click;
   }
@@ -2089,6 +2051,11 @@ function updateVisuals(dt) {
     const show = (mode === 'desktop' || h.tracked) && !window.__hideHands;
     h.mesh.visible = show;
     if (show) { h.mesh.position.copy(h.pos); h.mesh.quaternion.copy(h.q); }
+    // suit hands (js/people/hands.js): fist when punching / gripping, web-shooter pose while the trigger is held
+    if (show && h.mesh.userData.setPose) h.mesh.userData.setPose(dt, {
+      fist: h.grip || h.anim || h.velS.length() > 2.2 || gameTime - h.lastPunchT < 0.35 ? 1 : 0,
+      web: h.trigger ? 1 : 0,
+    });
     const w = h.web;
     let end = null;
     if (w.active) { if (w.kind === 'enemy' && w.enemy) w.anchor.copy(w.enemy.center); end = w.anchor; w.t += dt; }
@@ -2156,13 +2123,18 @@ function loop() {
     sky.position.copy(camera.position); updateCityLOD(camera.position.x, camera.position.z); streetUpdate(dt, 0, 0); updateSun(0, 0, 0);
     draw(); return;
   }
+  if (GH.paused) {   // pause menu (js/gameplay/ui.js): world frozen, hands still tracked so the VR wrist menu works
+    camera.getWorldPosition(camWorld); camera.getWorldDirection(camFwd);
+    if (mode === 'vr') { placeVRHands(); for (const hd of hands) { hd.mesh.position.copy(hd.pos); hd.mesh.quaternion.copy(hd.q); } }
+    if (GH.update) GH.update(dt, 0); draw(); return;
+  }
   gameTime += dt; popBudget = 3;
   nearT -= dt; if (nearT <= 0) { nearT = 0.25; refreshNearB(); }
   camera.getWorldPosition(camWorld); camera.getWorldDirection(camFwd);
   updateChest();
   if (mode === 'vr') readVR(dt); else readDesktop(dt);
   handActions();
-  let simDt = dt;
+  let simDt = dt * (GH.timeScale ?? 1);   // < 1 during the mission-complete slow-mo
   if (hitStop > 0) { hitStop -= dt; simDt = dt * 0.04; }
   const steps = Math.max(1, Math.ceil(simDt / (1 / 120))), h = simDt / steps;
   for (let s = 0; s < steps; s++) { updatePlayer(h); for (const e of enemies) updateEnemy(e, h); updateShots(h); }
@@ -2177,9 +2149,11 @@ function loop() {
   for (const hd of hands) handCombat(hd, dt);
   slamGesture();
   bodyCombat();
+  if (GH.update) GH.update(dt, simDt);   // missions / crimes / progression
   if (combo.count > 0) { combo.timer -= simDt; if (combo.timer <= 0) { combo.count = 0; combo.mult = 1; combo.dirty = true; } }
   if (gameTime - P.lastHurt > 3) P.hp = Math.min(100, P.hp + 6 * dt);
   streetUpdate(simDt, P.p.x, P.p.z); updateParticles(simDt); updatePopups(dt); updateVisuals(dt); updateHUD(dt);
+  if (GH.characters) GH.characters.update(simDt);   // criminals' animation (js/people/characters.js)
   sky.position.copy(camWorld); updateCityLOD(camWorld.x, camWorld.z); updateSun(P.p.x, P.p.y, P.p.z);
   draw();
 }
@@ -2203,6 +2177,7 @@ function resetGame() {
   enemies.forEach((e, i) => spawnEnemy(e, i >= 8));
   // a few thugs right at the start so a fight is close
   for (let i = 0; i < 3; i++) { enemies[i].p.set(rand(-4, 4), 0, -10 - i * 3); }
+  if (GH.onReset) GH.onReset();   // js/gameplay takes over the enemy pool (missions / crimes)
 }
 function startDesktop() {
   Sfx.init();
@@ -2242,13 +2217,23 @@ if (navigator.xr && navigator.xr.isSessionSupported) {
   }).catch(() => { el('vrBtn').textContent = 'VR not available'; });
 } else { el('vrBtn').textContent = 'VR not available'; el('vrNote').textContent = 'WebXR not found. On Quest, use the Meta Quest Browser over https:// or http://localhost.'; }
 
+// gameplay hooks for js/gameplay (missions, crimes, progression): read-only views of the game internals
+Object.defineProperties(GH, Object.getOwnPropertyDescriptors({   // (defineProperties keeps the getters live)
+  THREE, scene, camera, rig, renderer, T, P, MOVES, combo, enemies, hands, shots, flash, Sfx, People, Q, QUALITY, LOW, camWorld, camFwd, chest, rcN,
+  spawnEnemy, hitEnemy, hurtPlayer, releaseWeb, burst, ring, popup, raycastCity, insideBuilding, groundHeightAt, refreshNearB, el,
+  city: { N, PITCH, STREET, HALF, ROAD, CURB_H, bMinX, bMaxX, bMinZ, bMaxZ, bMinY, bH, get nB() { return nB; } },
+  get nearB() { return nearB; }, get gameTime() { return gameTime; }, get mode() { return mode; }, get crowd() { return crowd; },
+  get hitStop() { return hitStop; }, set hitStop(v) { hitStop = v; }, set shake(v) { shake = Math.max(shake, v); },
+  alarm(pos) { lastFightT = gameTime; lastFight.copy(pos); },   // pedestrians near pos flee for ~4 s
+}));
+if (GH.onCoreReady) GH.onCoreReady();
 // test / debug hooks
 window.__spidey = {
   T, P, hands, enemies, combo, renderer, scene, camera, hitLog, get mode() { return mode; }, get fps() { return fps; }, get hitStop() { return hitStop; },
   startDesktop, startVR, setLook(y, p) { yaw = y; pitch = p; }, teleport(x, y, z) { P.p.set(x, y, z); P.v.set(0, 0, 0); },
   nearestEnemy() { let b = null, bd = 1e9; for (const e of enemies) if (e.alive && e.state !== 'dead') { const d = e.p.distanceTo(P.p); if (d < bd) { bd = d; b = e; } } return b ? { i: b.i, d: bd, p: b.p.toArray(), state: b.state, grounded: b.grounded, hp: b.hp } : null; },
   lookAtEnemy(i) { const e = enemies[i]; const d = _v1.subVectors(e.center, _v2.set(P.p.x, P.p.y + 1.6, P.p.z)); yaw = Math.atan2(-d.x, -d.z); pitch = Math.atan2(d.y, Math.hypot(d.x, d.z)) - 0.1; },
-  get loading() { return !assetsLoaded; }, get quality() { return QUALITY; }, lodCounts: () => ({ far: lodMesh.count, near: detail.map(m => m ? m.count : -1) }), cars, peds, sigState, get worldT() { return worldT; },
+  get loading() { return !assetsLoaded || !peopleReady; }, get crowd() { return crowd; }, People, get quality() { return QUALITY; }, lodCounts: () => ({ far: lodMesh.count, near: detail.map(m => m ? m.count : -1) }), cars, peds, sigState, get worldT() { return worldT; },
   simStreets(sec) { for (let t = 0; t < sec; t += 0.1) streetUpdate(0.1, P.p.x, P.p.z); },
   setBloom(on) { if (!on) { window.__composer = window.__composer || composer; composer = null; } else if (window.__composer) composer = window.__composer; },
   crossCentre(x, z) { return [Math.round((x + HALF) / PITCH) * PITCH - HALF, Math.round((z + HALF) / PITCH) * PITCH - HALF]; },
@@ -2257,5 +2242,6 @@ window.__spidey = {
   boxes: () => ({ n: nB, minX: bMinX, maxX: bMaxX, minZ: bMinZ, maxZ: bMaxZ, minY: bMinY, h: bH }),
 };
 </script>
+<script type="module" src="./js/gameplay/index.js"></script>
 </body>
 </html>

@@ -60,7 +60,7 @@ Browsers block ES modules on `file://`, and **WebXR (the "Enter VR" button) only
 3. Open http://localhost:8080 in Chrome/Edge/Firefox and click **Play on Desktop**.
 
 Desktop keys: mouse look (click to lock), **LMB/RMB** (or **Z/X**) = left/right web, **WASD** move, **Space** jump,
-**Shift** pull/yank, **C** zip / zip-kick, **Q/E** punch, **R** uppercut, **G** ground slam, **F** web-shot,
+**Shift** yank (tap it while holding a building web, then let go of the web = yank-launch; on a thug web = yank him; both webs on a thug: Shift zip kick, G web slam, Shift+A/D throw), **P** pause / progress, **Q/E** punch, **R** uppercut, **G** ground slam, **F** web-shot,
 **H** shows the key help again (it is visible for the first 5 s of play).
 
 ## Run on the Meta Quest
@@ -91,9 +91,11 @@ Upload the whole folder (including `vendor/`) to any HTTPS static host and open 
 | Input | Action |
 |---|---|
 | Trigger (hold) | shoot / hold a web from that hand; release to fling |
-| Grip | reel in (buildings) / **yank** a webbed thug to you |
+| Grip | **yank** a webbed thug to you |
 | Pull your hand back while webbed | Untangled-style hand-over-hand pull = more speed |
-| B / Y | web-zip to the anchor; **zip-kick** if the web is on a thug |
+| Yank a webbed hand toward you, then let go | **yank-launch** the way you yanked (both hands = stronger) |
+| Both webs on one thug | pull = zip kick, yank down = web slam, apart = swing throw |
+| Left wrist to your face | progress panel; **X** pauses |
 | Thumbstick click | web-shot (stuns and wraps a thug) |
 | Left stick / A | run, steer in the air, climb walls / jump, wall-jump |
 | Right stick | snap turn |
@@ -121,4 +123,5 @@ feel queasy. Punch with your arms, not your whole body, and mind the walls and f
 - Only tested in an emulator (IWER) and in desktop mode. Real Quest feel, haptics and frame rate are unverified (see `CRITIQUE.md`).
 - Collisions use simple boxes per building. Rooftop clutter, parapets, street props and pedestrians are visual only.
   Sidewalks are drawn 12 cm high, but physics treats the ground as flat.
-- No hand tracking (controllers only), no multiplayer, no save, no sound files (all sounds are synthesized live).
+- Missions, street crimes and progression: see `MISSIONS.md` (progress is saved in localStorage).
+- No hand tracking (controllers only), no multiplayer, no sound files (all sounds are synthesized live).

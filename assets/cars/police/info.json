@@ -1,0 +1,64 @@
+{
+ "name": "police",
+ "title": "NYPD Ford Police Interceptor Utility (2020-)",
+ "dims": {
+  "L": 5.05,
+  "W": 2.004,
+  "H": 1.95,
+  "wheelbase": 3.025,
+  "wheelbase_detected": 3.027
+ },
+ "wheels": [
+  {
+   "mesh": "wheel0",
+   "pos": [
+    1.6142842441797256,
+    0.8286992072250259,
+    0.382
+   ],
+   "r": 0.382,
+   "steer": true,
+   "side": 1
+  },
+  {
+   "mesh": "wheel0",
+   "pos": [
+    1.6142842441797256,
+    -0.8286992072250259,
+    0.382
+   ],
+   "r": 0.382,
+   "steer": true,
+   "side": -1
+  },
+  {
+   "mesh": "wheel1",
+   "pos": [
+    -1.4131743535399437,
+    0.8334318820539217,
+    0.382
+   ],
+   "r": 0.382,
+   "steer": false,
+   "side": 1
+  },
+  {
+   "mesh": "wheel1",
+   "pos": [
+    -1.4131743535399437,
+    -0.8334318820539217,
+    0.382
+   ],
+   "r": 0.382,
+   "steer": false,
+   "side": -1
+  }
+ ],
+ "tris": {
+  "body": 8912,
+  "lod1": 1452,
+  "wheel0": 671,
+  "wheel1": 671
+ },
+ "sign": null
+}
