@@ -1,2247 +1,477 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>WEB SLINGER VR - prototype</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>spidey-vr2: city layout blockout</title>
 <style>
-  html,body{margin:0;height:100%;overflow:hidden;background:#000;font-family:system-ui,Segoe UI,Arial,sans-serif;color:#fff}
-  canvas{display:block}
-  #menu{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
-    background:radial-gradient(ellipse at center,rgba(20,10,30,.55),rgba(0,0,0,.85));z-index:10;text-align:center}
-  #menu h1{font-size:64px;margin:0;letter-spacing:4px;color:#e62429;text-shadow:0 0 18px #000,4px 4px 0 #1b2a6b;font-style:italic}
-  #menu p{opacity:.85;max-width:640px;line-height:1.4}
-  .btn{font-size:24px;padding:14px 36px;margin:8px;border:0;border-radius:10px;cursor:pointer;font-weight:700;letter-spacing:1px}
-  #vrBtn{background:#e62429;color:#fff} #vrBtn:disabled{background:#555;color:#aaa;cursor:default}
-  #deskBtn{background:#1f3fa8;color:#fff}
-  #menu label{margin:10px;font-size:18px}
-  #vrNote{font-size:14px;opacity:.7;min-height:18px}
-  #quality{font-size:14px;margin-top:6px;opacity:.9} #loadNote{opacity:.7;margin-left:8px}
-  .qb{font-size:14px;padding:5px 12px;margin:0 3px;border-radius:6px;border:1px solid #888;background:transparent;color:#ccc;cursor:pointer}
-  .qb.on{background:#fff;color:#000;border-color:#fff}
-  #controls{font-size:13px;opacity:.8;display:flex;gap:30px;text-align:left;margin-top:14px}
-  #controls b{color:#ffcf3f}
-  #hud{position:fixed;inset:0;pointer-events:none;display:none;z-index:5}
-  #cross{position:absolute;left:50%;top:50%;width:4px;height:4px;margin:-2px 0 0 -2px;border-radius:50%;background:rgba(255,255,255,.7)}
-  #hpWrap{position:absolute;left:50%;bottom:14px;width:160px;margin-left:-80px;height:3px;background:rgba(0,0,0,.3);border-radius:2px;overflow:hidden;opacity:0;transition:opacity .4s}
-  #hp{height:100%;width:100%;background:#e62429}
-  #comboBox{position:absolute;right:28px;top:38%;text-align:right;text-shadow:0 0 6px #000,2px 2px 0 #000;opacity:0;transition:opacity .5s}
-  #comboN{font-size:30px;font-weight:900;font-style:italic;line-height:1}
-  #mult{font-size:16px;font-weight:800;color:#ffcf3f}
-  #help{position:absolute;left:20px;bottom:20px;font-size:13px;line-height:1.5;background:rgba(0,0,0,.45);padding:10px 14px;border-radius:8px;transition:opacity .8s}
-  #help b{color:#ffcf3f}
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #cfdeeb; font-family: system-ui, sans-serif; }
+  canvas { display: block; }
+  #hud { position: fixed; left: 10px; top: 10px; padding: 8px 10px; background: rgba(20,24,30,.62); color: #eef; font-size: 13px;
+         line-height: 1.45; border-radius: 6px; pointer-events: none; white-space: pre; }
+  #vr { position: fixed; right: 14px; bottom: 14px; padding: 12px 20px; font-size: 16px; border: 0; border-radius: 8px;
+        background: #1f6feb; color: #fff; cursor: pointer; display: none; }
 </style>
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.js" } }</script>
 </head>
 <body>
-<div id="menu">
-  <h1>WEB SLINGER VR</h1>
-  <p>Swing through the city, chain web moves and punches into big combos. Prototype for Meta Quest (WebXR), with a desktop test mode.</p>
-  <div>
-    <button id="vrBtn" class="btn" disabled>Checking VR...</button>
-    <button id="deskBtn" class="btn">Play on Desktop</button>
-  </div>
-  <div id="vrNote"></div>
-  <div id="quality">Graphics: <button id="qHigh" class="qb">High</button><button id="qMed" class="qb">Medium</button><button id="qLow" class="qb">Low (Quest)</button> <span id="loadNote"></span></div>
-  <div id="controls">
-    <div><b>Quest controllers</b><br>
-      Trigger (hold): web from that hand<br>
-      Yank a webbed hand toward you + let go: launch<br>
-      Grip / pull on an enemy web: yank him to you<br>
-      Both webs on an enemy: pull = zip kick, yank down = web slam, apart = throw<br>
-      Thumbstick click: web-shot stun<br>
-      Left stick: run / air steer, A: jump<br>
-      Right stick: snap turn<br>
-      Swing fist fast: punch, swing up: uppercut<br>
-      Both fists down in air: ground slam</div>
-    <div><b>Desktop</b><br>
-      Mouse: look (click to lock), Arrows also look<br>
-      LMB / RMB (or Z / X): left / right web<br>
-      WASD: run / air steer, Space: jump<br>
-      Hold web + tap Shift + release: yank-launch<br>
-      Shift on an enemy web: yank him; both webs on him: Shift = zip kick, G = web slam, Shift+A/D = throw<br>
-      P / Tab: pause and progress<br>
-      Q / E: left / right punch, R: uppercut<br>
-      G: ground slam, F: web-shot stun<br>
-      H: show/hide help during play</div>
-  </div>
-</div>
-<div id="hud">
-  <div id="cross"></div>
-  <div id="hpWrap"><div id="hp"></div></div>
-  <div id="comboBox"><div id="comboN"></div><div id="mult"></div></div>
-  <div id="help">
-    <b>LMB/RMB</b> (or <b>Z/X</b>) hold = left/right web &nbsp; <b>Shift</b> then release web = yank-launch (on a thug: yank him) &nbsp; <b>P</b> pause<br>
-    Both webs on a thug: <b>Shift</b> zip kick &nbsp; <b>G</b> web slam &nbsp; <b>Shift+A/D</b> swing throw<br>
-    <b>WASD</b> move/steer &nbsp; <b>Space</b> jump / wall-jump &nbsp; <b>Arrows</b> or mouse look<br>
-    <b>Q/E</b> punch &nbsp; <b>R</b> uppercut (launch) &nbsp; <b>G</b> ground slam &nbsp; <b>F</b> web-shot stun &nbsp; <b>H</b> toggle this help
-  </div>
-</div>
-
+<div id="hud"></div>
+<button id="vr">Enter VR</button>
 <script type="module">
 import * as THREE from 'three';
-import { GLTFLoader } from './vendor/addons/loaders/GLTFLoader.js';
-import { mergeGeometries } from './vendor/addons/utils/BufferGeometryUtils.js';
-import { EffectComposer } from './vendor/addons/postprocessing/EffectComposer.js';
-import { RenderPass } from './vendor/addons/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from './vendor/addons/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from './vendor/addons/postprocessing/OutputPass.js';
-import { People } from './js/people/people.js';
-import { Vehicles } from './js/vehicles.js';
-import { makeSuitHand, loadHands } from './js/people/hands.js';
-import { Characters, makeCriminal } from './js/people/characters.js';
 
-// ---------------------------------------------------------------- tuning
-const T = {
-  gravity: 20, maxSpeed: 42, airDrag: 0.04,
-  groundSpeed: 10, groundAccel: 70, jumpVel: 9,
-  airControl: 7, airControlSwing: 10,
-  webRange: 80, aimCone: 33, webAttachShorten: 0.95, webMinRest: 1.5,
-  webK: 30, webDamp: 3, webMaxStretch: 1.08, softSpeed: 30,
-  swingPump: 6, releaseBoost: 4, releaseUp: 4, groundClearance: 2.0, releaseKickWindow: 0.8,
-  reelSpeed: 22, reelAccel: 34, pullGain: 1.8, zipSpeed: 34,
-  yankSpeed: 2.7, yankWindow: 0.3, yankRopeBlend: 0.25, yankGain: 2.6, yankMin: 7, yankMax: 17,   // yank-launch (see yankLaunch)
-  wallRunMinSpeed: 7, wallRunGravity: 0.15, climbSpeed: 7,
-  punchSpeed: 2.0, uppercutSpeed: 2.3, slamHandSpeed: 2.6, slamHandSpeedGround: 4.0, punchCooldown: 0.16,
-  fistRadius: 0.16, punchAssistRange: 2.6, lungeRange: 8, lungeSpeed: 17,
-  slamDiveSpeed: 34, slamRadius: 7,
-  hitStopLight: 0.06, hitStopHeavy: 0.095, comboWindow: 2.0, juggleGravity: 0.38,
-  enemyHP: 70, enemySpeed: 5.5, enemyWindup: 0.75, enemyDamage: 9, enemyAggro: 38, dodgeSpeed: 9,
-  enemyWebCone: 15, enemyWebRange: 40,
-  fogNear: 30, fogFar: 600, maxEnemies: 12,
-};
-const DEG = Math.PI / 180;
-const V3 = THREE.Vector3;
-const UP = new V3(0, 1, 0), XAX = new V3(1, 0, 0);
-const _v1 = new V3(), _v2 = new V3(), _v3 = new V3(), _v4 = new V3(), _v5 = new V3(), _q1 = new THREE.Quaternion(), _m1 = new THREE.Matrix4();
-const clamp = (x, a, b) => x < a ? a : x > b ? b : x;
-const rand = (a, b) => a + Math.random() * (b - a);
-function mulberry32(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
-const rawColor = h => new THREE.Color().setHex(h, THREE.LinearSRGBColorSpace);
+// ---------------------------------------------------------------- seeded RNG
+function mulberry32(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a);
+  t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const rnd = mulberry32(20261214);
+const R = (a, b) => a + (b - a) * rnd();
+const lerp = (a, b, t) => a + (b - a) * t;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
-// ---------------------------------------------------------------- quality (start-screen toggle, remembered; applied on reload)
-const QUALITY = (() => {
-  let s = new URLSearchParams(location.search).get('q'); if (!['low', 'med', 'high'].includes(s)) s = null;
-  if (!s) try { s = localStorage.getItem('spideyQuality'); } catch (e) { }
-  if (['low', 'med', 'high'].includes(s)) return s;
-  return /OculusBrowser|Quest|Pico/i.test(navigator.userAgent) ? 'low' : 'high';   // standalone headsets start on Low
-})();
-const LOW = QUALITY === 'low';
-// per-tier budgets. fog: haze starts at fogStart and ramps (1 - exp(-4 t^2)) to full at fogEnd.
-const Q = {
-  low: { lodR: 60, propR: 75, peds: 70, cars: 40, shadow: 0, bloom: false, std: false, fogStart: 170, fogEnd: 560, pr: 1, fb: 0.85 },
-  med: { lodR: 85, propR: 110, peds: 130, cars: 64, shadow: 1024, shadowR: 55, bloom: false, std: true, fogStart: 230, fogEnd: 760, pr: 1.25, fb: 1 },
-  high: { lodR: 110, propR: 150, peds: 200, cars: 96, shadow: 2048, shadowR: 85, bloom: true, std: true, fogStart: 280, fogEnd: 900, pr: 1.5, fb: 1 },
-}[QUALITY];
-// gradual haze for every built-in material: nothing near, smooth exponential ramp far out (hides LOD / edge)
-THREE.ShaderChunk.fog_fragment = `#ifdef USE_FOG
-  float fogT = clamp((vFogDepth - fogNear) / (fogFar - fogNear), 0.0, 1.0);
-  gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, 1.0 - exp(-4.0 * fogT * fogT));
-#endif`;
-const HAZE_GLSL = 'float haze(float d, float n, float f){ float t = clamp((d - n) / (f - n), 0., 1.); return 1. - exp(-4. * t * t); }';
+// ---------------------------------------------------------------- island outline (x east, z south; north = -z)
+// Traced from Untangled's in-game map tablet: wide west section with slanted west shore, central section pushing far
+// north, east section stepping back, separate NE block with an inlet between, small pier off the south shore.
+const ISLAND = [
+  [-1300, 820], [-1140, -340], [200, -340], [200, -900], [840, -900], [840, -540], [985, -540], [985, -430],
+  [1060, -430], [1060, -640], [1320, -640], [1320, 80], [740, 80], [740, 560], [230, 610]
+];
+const PIER = [[370, 720], [650, 720], [650, 990], [370, 990]];
+const CAUSEWAY = [[478, 590], [542, 590], [542, 725], [478, 725]];
 
-// ---------------------------------------------------------------- renderer / scene
+function inPoly(x, z, P) {
+  let c = false;
+  for (let i = 0, j = P.length - 1; i < P.length; j = i++) {
+    const [xi, zi] = P[i], [xj, zj] = P[j];
+    if ((zi > z) !== (zj > z) && x < (xj - xi) * (z - zi) / (zj - zi) + xi) c = !c;
+  }
+  return c;
+}
+function offsetPoly(P, d) { // mitred outward offset
+  let area = 0; for (let i = 0; i < P.length; i++) { const a = P[i], b = P[(i + 1) % P.length]; area += a[0] * b[1] - b[0] * a[1]; }
+  let s = area > 0 ? -1 : 1; const out = [];
+  { // make sure the normals point outward: probe just off the middle of the first edge
+    const a = P[0], b = P[1], dx = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dx, dz);
+    if (inPoly((a[0] + b[0]) / 2 + s * dz / l * 2, (a[1] + b[1]) / 2 - s * dx / l * 2, P)) s = -s;
+  }
+  for (let i = 0; i < P.length; i++) {
+    const p0 = P[(i - 1 + P.length) % P.length], p1 = P[i], p2 = P[(i + 1) % P.length];
+    const n = (a, b) => { const dx = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dx, dz); return [s * dz / l, -s * dx / l]; };
+    const n1 = n(p0, p1), n2 = n(p1, p2); let mx = n1[0] + n2[0], mz = n1[1] + n2[1]; const ml = Math.hypot(mx, mz); mx /= ml; mz /= ml;
+    const k = d / Math.max(0.3, mx * n1[0] + mz * n1[1]);
+    out.push([p1[0] + mx * k, p1[1] + mz * k]);
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- street grid
+const xsLines = []; // [x0,x1] of each block column
+const zsLines = [];
+{
+  let x = -1330, i = 0;
+  while (x < 1340) {
+    const w = R(150, 215); xsLines.push([x, x + w]); x += w;
+    let sw = (i % 3 === 2) ? 54 : 44; if (x > 430 && x < 560) sw = 64; // central boulevard
+    x += sw; i++;
+  }
+  let z = -920; i = 0;
+  while (z < 840) {
+    const d = R(88, 118); zsLines.push([z, z + d]); z += d;
+    let sw = (i % 4 === 3) ? 44 : 30; if (z > 110 && z < 230) sw = 56; // crosstown boulevard
+    z += sw; i++;
+  }
+}
+const colAt = x => xsLines.findIndex(c => x >= c[0] - 40 && x <= c[1] + 20);
+const rowAt = z => zsLines.findIndex(r => z >= r[0] - 30 && z <= r[1] + 15);
+
+// diagonal boulevard through the west section
+const DIAG_A = new THREE.Vector2(-1190, 720), DIAG_B = new THREE.Vector2(150, -335), DIAG_HW = 29;
+function diagDist(x, z) {
+  const ab = DIAG_B.clone().sub(DIAG_A), ap = new THREE.Vector2(x, z).sub(DIAG_A);
+  const t = ap.dot(ab) / ab.lengthSq(); const nrm = new THREE.Vector2(-ab.y, ab.x).normalize();
+  return { d: ap.dot(nrm), t };
+}
+function rectHitsDiag(x0, z0, x1, z1, pad = 0) {
+  const ds = [[x0, z0], [x1, z0], [x0, z1], [x1, z1]].map(([x, z]) => diagDist(x, z));
+  if (ds.every(q => q.t < -0.02 || q.t > 1.02)) return false;
+  const mn = Math.min(...ds.map(q => q.d)), mx = Math.max(...ds.map(q => q.d)), hw = DIAG_HW + pad;
+  return !(mn > hw || mx < -hw);
+}
+
+// ---------------------------------------------------------------- height field (districts)
+const gauss = (x, z, cx, cz, r) => Math.exp(-((x - cx) ** 2 + (z - cz) ** 2) / (r * r));
+function tall(x, z) {
+  return clamp(Math.max(
+    1.0 * gauss(x, z, 520, -580, 430),   // downtown (central north)
+    0.85 * gauss(x, z, 1190, -380, 260), // NE block cluster
+    0.55 * gauss(x, z, -560, 120, 300),  // west midtown around the diagonal
+    0.45 * gauss(x, z, 560, 300, 260),   // south-central
+    0.18) + 0.08 * Math.sin(x * 0.011) * Math.cos(z * 0.013), 0, 1);
+}
+
+// ---------------------------------------------------------------- box instance list
+const boxes = []; // {x,y,z,w,h,d,c:Color,ry}
+const C = h => new THREE.Color(h);
+function box(x, y, z, w, h, d, col, ry = 0) { boxes.push({ x, y, z, w, h, d, c: col instanceof THREE.Color ? col : C(col), ry }); }
+
+const LOW_COLS = ['#b8a58f', '#a8907c', '#c4baa9', '#9d8b7d', '#b4aba1', '#a99886', '#c9b49a'].map(C);
+const HIGH_COLS = ['#93a6ba', '#a9b6c3', '#8094a8', '#bac4ce', '#74889c', '#9fb0b8'].map(C);
+function bldColor(h) {
+  const t = clamp((h - 40) / 220, 0, 1);
+  const a = LOW_COLS[Math.floor(rnd() * LOW_COLS.length)], b = HIGH_COLS[Math.floor(rnd() * HIGH_COLS.length)];
+  const c = a.clone().lerp(b, t); c.offsetHSL(0, 0, R(-0.04, 0.04)); return c;
+}
+
+function tower(cx, cz, w, d, h, col, opts = {}) {
+  // stepped skyscraper: base, two setbacks, optional spire
+  const style = opts.t1 ? 3 : (r => r < 0.45 ? 1 : r < 0.75 ? 2 : 3)(rnd());
+  if (style === 1) { box(cx, 0, cz, w, h, d, col); if (opts.spire) box(cx, h, cz, 4, opts.spire, 4, '#d8dde2'); return; }
+  if (style === 2) { const t = h * R(0.7, 0.85); box(cx, 0, cz, w, t, d, col); box(cx, t, cz, w * 0.72, h - t, d * 0.72, col.clone().offsetHSL(0, 0, 0.03));
+    if (opts.spire) box(cx, h, cz, 4, opts.spire, 4, '#d8dde2'); return; }
+  const t1 = h * (opts.t1 ?? R(0.5, 0.65)), t2 = h * (opts.t2 ?? R(0.78, 0.88));
+  box(cx, 0, cz, w, t1, d, col);
+  box(cx, t1, cz, w * 0.78, t2 - t1, d * 0.78, col.clone().offsetHSL(0, 0, 0.02));
+  box(cx, t2, cz, w * 0.56, h - t2, d * 0.56, col.clone().offsetHSL(0, 0, 0.04));
+  if (opts.spire) box(cx, h, cz, 4, opts.spire, 4, '#d8dde2');
+}
+
+// ---------------------------------------------------------------- blocks
+const stats = { blocks: 0, buildings: 0, towers: 0, supertall: 0, parks: 0 };
+const SIDEWALK = 5;
+const cells = []; // {i,j,x0,x1,z0,z1,kind}
+function fitRect(x0, z0, x1, z1) {
+  // trim the side(s) that poke out of the shoreline (keeps 14 m of quay road along the water)
+  const m = 14, ok = (x, z) => inPoly(x, z, ISLAND);
+  for (let it = 0; it < 40; it++) {
+    const nw = ok(x0 - m, z0 - m), ne = ok(x1 + m, z0 - m), sw = ok(x0 - m, z1 + m), se = ok(x1 + m, z1 + m);
+    if (nw && ne && sw && se) return [x0, z0, x1, z1];
+    let moved = false;
+    if (!nw && !sw) { x0 += 8; moved = true; } if (!ne && !se) { x1 -= 8; moved = true; }
+    if (!nw && !ne) { z0 += 8; moved = true; } if (!sw && !se) { z1 -= 8; moved = true; }
+    if (!moved) { // single corner out (slanted shore or inlet): trim the cheaper axis
+      const cx = !nw || !sw ? 'x0' : 'x1', cz = !nw || !ne ? 'z0' : 'z1';
+      if ((x1 - x0) / (z1 - z0) > 1.6) { if (cx === 'x0') x0 += 8; else x1 -= 8; } else { if (cz === 'z0') z0 += 8; else z1 -= 8; }
+    }
+    if (x1 - x0 < 50 || z1 - z0 < 36) return null;
+  }
+  return null;
+}
+for (let i = 0; i < xsLines.length; i++) for (let j = 0; j < zsLines.length; j++) {
+  const [x0, x1] = xsLines[i], [z0, z1] = zsLines[j];
+  if (!inPoly((x0 + x1) / 2, (z0 + z1) / 2, ISLAND) && !inPoly(x0, z0, ISLAND) && !inPoly(x1, z1, ISLAND) && !inPoly(x1, z0, ISLAND) && !inPoly(x0, z1, ISLAND)) continue;
+  const r = fitRect(x0, z0, x1, z1); if (!r) continue;
+  cells.push({ i, j, x0: r[0], z0: r[1], x1: r[2], z1: r[3], kind: 'city' });
+}
+const cellAt = (x, z) => { let best = null, bd = 1e9;
+  for (const c of cells) { const d = Math.hypot((c.x0 + c.x1) / 2 - x, (c.z0 + c.z1) / 2 - z); if (d < bd && c.kind === 'city') { bd = d; best = c; } }
+  return best; };
+
+// parks: big park (rect of cells incl. the streets inside), linear park, pockets, plazas
+const parks = [];
+function parkRange(xa, za, xb, zb, kind = 'park') {
+  const ia = colAt(xa), ib = colAt(xb), ja = rowAt(za), jb = rowAt(zb);
+  let r = null;
+  for (const c of cells) if (c.i >= ia && c.i <= ib && c.j >= ja && c.j <= jb) {
+    c.kind = kind; r = r ? [Math.min(r[0], c.x0), Math.min(r[1], c.z0), Math.max(r[2], c.x1), Math.max(r[3], c.z1)] : [c.x0, c.z0, c.x1, c.z1];
+  }
+  if (r) parks.push({ r, kind });
+  return r;
+}
+const BIG_PARK = parkRange(-880, -170, -520, 110);          // the big park in the west section
+const LIN_PARK = parkRange(-130, -60, -130, 480);           // one-block-wide linear park along an avenue
+parkRange(1150, -120, 1150, -120);                          // east pocket park at tower feet
+parkRange(330, -420, 330, -420, 'plaza');                   // downtown plaza under LowCorp
+parkRange(640, 360, 640, 360, 'plaza');                     // south plaza by the needle
+{ // a few pocket parks in mid/low districts
+  const cand = cells.filter(c => c.kind === 'city' && tall((c.x0 + c.x1) / 2, (c.z0 + c.z1) / 2) < 0.45);
+  for (let k = 0; k < 5 && cand.length; k++) { const c = cand.splice(Math.floor(rnd() * cand.length), 1)[0]; c.kind = 'park'; parks.push({ r: [c.x0, c.z0, c.x1, c.z1], kind: 'park' }); }
+}
+const nearPark = (x, z) => parks.some(p => p.kind === 'park' && x > p.r[0] - 170 && x < p.r[2] + 170 && z > p.r[1] - 140 && z < p.r[3] + 140);
+
+// hand-placed landmarks (replace their block's generated lots)
+const LANDMARKS = [
+  { name: 'LowCorp twin towers', at: [430, -640], build: c => { const cz = (c.z0 + c.z1) / 2, w = 46;
+      tower(c.x0 + SIDEWALK + 30, cz, w, w, 485, C('#5f7489'), { spire: 30, t1: 0.7, t2: 0.9 });
+      tower(c.x1 - SIDEWALK - 30, cz, w, w, 470, C('#5f7489'), { spire: 30, t1: 0.7, t2: 0.9 }); } },
+  { name: 'Ball spire', at: [660, -300], build: c => { const cx = (c.x0 + c.x1) / 2, cz = (c.z0 + c.z1) / 2;
+      tower(cx, cz, 62, 52, 420, C('#8b98a6'), { t1: 0.45, t2: 0.75 }); box(cx, 420, cz, 5, 40, 5, '#d8dde2'); box(cx, 452, cz, 20, 20, 20, '#e8e4da'); } },
+  { name: 'Needle', at: [540, 420], build: c => { const cx = (c.x0 + c.x1) / 2, cz = (c.z0 + c.z1) / 2;
+      box(cx, 0, cz, 80, 30, 70, '#a99886'); tower(cx, cz, 44, 44, 400, C('#c9c2b0'), { spire: 70, t1: 0.62, t2: 0.86 }); } },
+  { name: 'NE crown', at: [1190, -470], build: c => { const cx = (c.x0 + c.x1) / 2, cz = (c.z0 + c.z1) / 2;
+      tower(cx, cz, Math.min(110, c.x1 - c.x0 - 20), 58, 430, C('#6d8297'), { t1: 0.72, t2: 0.92 }); } },
+  { name: 'Diagonal tower', at: [-520, 300], build: c => { const cx = (c.x0 + c.x1) / 2, cz = (c.z0 + c.z1) / 2;
+      tower(cx, cz, 56, 56, 360, C('#9aa8b4'), { spire: 25 }); } },
+  { name: 'Boulevard tower', at: [400, -120], build: c => { const cx = c.x1 - SIDEWALK - 34, cz = (c.z0 + c.z1) / 2;
+      tower(cx, cz, 60, 70, 390, C('#7f93a6')); } },
+  { name: 'East slab', at: [960, -150], build: c => { const cx = (c.x0 + c.x1) / 2, cz = (c.z0 + c.z1) / 2;
+      tower(cx, cz, 110, 44, 330, C('#8a9eb0'), { t1: 0.8, t2: 0.93 }); } },
+  { name: 'Shore tower', at: [-840, -260], build: c => { const cx = (c.x0 + c.x1) / 2, cz = (c.z0 + c.z1) / 2;
+      tower(cx, cz, 54, 54, 310, C('#a3aeb8')); } },
+];
+for (const L of LANDMARKS) { const c = cellAt(L.at[0], L.at[1]); if (c && c.kind === 'city') { c.kind = 'landmark'; c.landmark = L; } else console.warn('landmark cell missing', L.name); }
+
+const SIDEWALK_COL = C('#8e9094'), PARK_COL = C('#5e9c4c'), PLAZA_COL = C('#b6b2a8');
+for (const c of cells) {
+  const W = c.x1 - c.x0, D = c.z1 - c.z0, cx = (c.x0 + c.x1) / 2, cz = (c.z0 + c.z1) / 2;
+  stats.blocks++;
+  if (c.kind === 'park' || c.kind === 'plaza') continue; // drawn as park rects below
+  box(cx, 0, cz, W, 0.3, D, SIDEWALK_COL);
+  if (c.kind === 'landmark') { c.landmark.build(c); stats.supertall++; continue; }
+  const t = tall(cx, cz), np = nearPark(cx, cz);
+  // lots: split along the long (E-W) axis, back-to-back split in low districts
+  const ix0 = c.x0 + SIDEWALK, ix1 = c.x1 - SIDEWALK, iz0 = c.z0 + SIDEWALK, iz1 = c.z1 - SIDEWALK;
+  const cutByDiag = rectHitsDiag(c.x0, c.z0, c.x1, c.z1, 4);
+  // blocks the diagonal cuts get small lots so the buildings step along the diagonal (flatiron-ish wedges)
+  const nx = cutByDiag ? Math.round((ix1 - ix0) / 26) : Math.max(1, Math.round((ix1 - ix0) / (t > 0.55 ? R(75, 105) : R(45, 70))));
+  const nz = cutByDiag ? Math.max(2, Math.round((iz1 - iz0) / 26)) : (t < 0.5 && iz1 - iz0 > 70 && rnd() < 0.75) ? 2 : 1;
+  const wedgeH = lerp(38, 90, t) * R(0.85, 1.3), wedgeCol = bldColor(wedgeH);
+  const cutsX = [ix0]; for (let k = 1; k < nx; k++) cutsX.push(lerp(ix0, ix1, (k + R(-0.25, 0.25)) / nx)); cutsX.push(ix1);
+  for (let a = 0; a < nx; a++) for (let b = 0; b < nz; b++) {
+    const gap = cutByDiag ? 0 : rnd() < 0.18 ? R(4, 9) : 0.5; // occasional alley
+    const lx0 = cutsX[a] + (a ? gap / 2 : 0), lx1 = cutsX[a + 1] - (a < nx - 1 ? gap / 2 : 0);
+    const lz0 = lerp(iz0, iz1, b / nz) + (b ? 0.25 : 0), lz1 = lerp(iz0, iz1, (b + 1) / nz) - (b < nz - 1 ? 0.25 : 0);
+    const lw = lx1 - lx0, ld = lz1 - lz0; if (lw < 12 || ld < 12) continue;
+    if (rectHitsDiag(lx0, lz0, lx1, lz1, 4)) continue; // the diagonal boulevard eats these lots
+    const lcx = (lx0 + lx1) / 2, lcz = (lz0 + lz1) / 2;
+    if (cutByDiag) { box(lcx, 0, lcz, lw, wedgeH, ld, wedgeCol); stats.buildings++; continue; }
+    let base = lerp(32, 105, t) * R(0.75, 1.3);
+    const towerChance = 0.07 + 0.62 * t + (np ? 0.3 : 0);
+    if (rnd() < towerChance && lw > 30) {
+      const h = (np ? Math.max(170, lerp(140, 320, t)) : lerp(110, 330, t)) * R(0.8, 1.25);
+      const col = bldColor(h);
+      const podium = Math.min(base, R(18, 40));
+      box(lcx, 0, lcz, lw, podium, ld, bldColor(podium));
+      const tw = Math.min(lw - R(2, 10), R(48, 85)), td = Math.min(ld - R(2, 10), R(46, 80));
+      // keep the tower near the street face so the avenue wall stays tall
+      const tz = nz === 1 && rnd() < 0.5 ? (rnd() < 0.5 ? lz0 + td / 2 + 2 : lz1 - td / 2 - 2) : lcz;
+      tower(lcx, tz, tw, td, h, col, rnd() < 0.15 ? { spire: R(15, 40) } : {});
+      stats.towers++;
+    } else {
+      base = Math.max(22, base);
+      box(lcx, 0, lcz, lw, base, ld, bldColor(base));
+      if (base > 40 && rnd() < 0.35) box(lcx, base, lcz, lw * 0.7, base * R(0.12, 0.3), ld * 0.7, bldColor(base)); // setback
+    }
+    stats.buildings++;
+  }
+}
+for (const p of parks) { // park / plaza rect covers the streets inside it too
+  const [x0, z0, x1, z1] = p.r; box((x0 + x1) / 2, 0, (z0 + z1) / 2, x1 - x0, 0.5, z1 - z0, p.kind === 'park' ? PARK_COL : PLAZA_COL);
+  stats.parks++;
+}
+
+// ---------------------------------------------------------------- stadium on the pier, elevated highways
+{
+  const sx = 510, sz = 855, f = 170;
+  box(sx, 0, sz, f, 0.6, f, PARK_COL);
+  box(sx, 0, sz + 35, 70, 0.8, 70, '#b08a62', Math.PI / 4);
+  const st = C('#9a9ea4');
+  box(sx, 0, sz - f / 2 - 16, f + 64, 24, 32, st); box(sx, 0, sz + f / 2 + 16, f + 64, 14, 32, st);
+  box(sx - f / 2 - 16, 0, sz, 32, 24, f, st); box(sx + f / 2 + 16, 0, sz, 32, 24, f, st);
+}
+function highway(ax, az, bx, bz) {
+  const len = Math.hypot(bx - ax, bz - az), ry = Math.atan2(-(bz - az), bx - ax), n = Math.floor(len / 55);
+  box((ax + bx) / 2, 12, (az + bz) / 2, len, 2.2, 22, '#7d8085', ry);
+  box((ax + bx) / 2, 14.2, (az + bz) / 2, len, 1.1, 22.4, '#9a9ca0', ry);
+  for (let k = 0; k <= n; k++) { const t = k / n; box(lerp(ax, bx, t), 0, lerp(az, bz, t), 4, 12, 8, '#8a8c90', ry); }
+}
+highway(1345, -650, 1345, 95);
+highway(-1150, -366, 185, -366);
+
+// ---------------------------------------------------------------- backdrop skylines across the water (unreachable)
+// irregular clusters on far shores: a tall core fading out to low edges, like the Untangled horizon
+function backdrop(cx, cz, rx, rz, n, hmax) {
+  for (let k = 0; k < n; k++) {
+    const a = rnd() * Math.PI * 2, r = Math.sqrt(rnd());
+    const x = cx + Math.cos(a) * r * rx, z = cz + Math.sin(a) * r * rz, w = R(40, 100), d = R(40, 100);
+    const h = lerp(hmax, 50, r) * R(0.55, 1.15);
+    box(x, -3, z, w, h, d, C('#a3b4c4').offsetHSL(0, 0, R(-0.06, 0.06)));
+  }
+}
+backdrop(-900, -3300, 1100, 420, 110, 420);
+backdrop(1700, -3000, 600, 380, 60, 300);
+backdrop(3600, -900, 380, 900, 70, 320);
+backdrop(3500, 1500, 420, 500, 40, 220);
+backdrop(-3700, -200, 420, 1100, 90, 360);
+backdrop(-1300, 3000, 900, 380, 70, 260);
+backdrop(1600, 3200, 600, 350, 45, 200);
+
+// ---------------------------------------------------------------- three.js scene
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(devicePixelRatio, Q.pr));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(innerWidth, innerHeight);
-// filmic tone mapping; "Neutral" keeps the (already display-referred) photo sky and the fog colour unchanged while
-// rolling off sun-lit highlights like ACES does
-renderer.toneMapping = THREE.NeutralToneMapping;
-renderer.toneMappingExposure = 1.0;
 renderer.xr.enabled = true;
 renderer.xr.setReferenceSpaceType('local-floor');
-renderer.xr.setFramebufferScaleFactor(Q.fb);
-if (Q.shadow) { renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap; }
 document.body.appendChild(renderer.domElement);
 
+const SKY = new THREE.Color('#cfdeeb');
 const scene = new THREE.Scene();
-const FOG_HEX = 0x9ea3b2;   // = the haze colour at the horizon of the sky photo
-scene.fog = new THREE.Fog(FOG_HEX, Q.fogStart, Q.fogEnd);
-const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.05, 2500);
-const rig = new THREE.Group();
-rig.add(camera); scene.add(rig);
-// sun direction matches the sun in the HDRI sky photo (u 0.597, v 0.215 -> azimuth 35 deg, elevation 51 deg)
-const sunDir = new V3(0.5114, 0.7813, 0.3569).normalize();
-const hemi = new THREE.HemisphereLight(0xc4d4ee, 0x5c5248, LOW ? 1.7 : 0.7); scene.add(hemi);
-const sun = new THREE.DirectionalLight(0xfff0dc, 3.4); sun.position.copy(sunDir); scene.add(sun); scene.add(sun.target);
-// one shadow map that follows the player (snapped to texels so edges don't swim)
-if (Q.shadow) {
-  sun.castShadow = true; sun.shadow.mapSize.set(Q.shadow, Q.shadow);
-  const sc = sun.shadow.camera; sc.left = sc.bottom = -Q.shadowR; sc.right = sc.top = Q.shadowR; sc.near = 1; sc.far = 450;
-  sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.04;
-}
-const _sv = new V3();
-function updateSun(px, py, pz) {
-  if (!Q.shadow) return;
-  const tex = 2 * Q.shadowR / Q.shadow;
-  _sv.set(Math.round(px / tex) * tex, Math.max(0, Math.round(py / 4) * 4), Math.round(pz / tex) * tex);
-  sun.target.position.copy(_sv); sun.position.copy(_sv).addScaledVector(sunDir, 250);
-}
-// the same light expressed for the custom shaders (three's Lambert: albedo * E / PI)
-const sunL = new THREE.Color().copy(sun.color).multiplyScalar(sun.intensity / Math.PI);
-const skyL = new THREE.Color().copy(hemi.color).multiplyScalar(hemi.intensity / Math.PI + (LOW ? 0 : 0.12));
+scene.background = SKY;
+scene.fog = new THREE.Fog(SKY, 900, 5200);
+scene.add(new THREE.HemisphereLight('#e6eef7', '#6b6458', 1.7));
+const sun = new THREE.DirectionalLight('#fff4e2', 1.9); sun.position.set(0.55, 1, 0.35); scene.add(sun);
 
-// asset loading (all paths relative: works from a GitHub Pages sub-path)
-const LM = new THREE.LoadingManager();
-let assetsLoaded = false, assetsDone = 0, assetsTotal = 0;
-LM.onProgress = (url, done, total) => { assetsDone = done; assetsTotal = total; const n = document.getElementById('loadNote'); if (n) n.textContent = `Loading city ${done}/${total}`; };
-LM.onLoad = () => { assetsLoaded = true; const n = document.getElementById('loadNote'); if (n) n.textContent = ''; };
-LM.onError = url => console.warn('asset failed to load: ' + url);
-const texLoader = new THREE.TextureLoader(LM);
-const maxAniso = renderer.capabilities.getMaxAnisotropy();
-function loadTex(url, srgb, repeat, flipY = false) {
-  const t = texLoader.load(url);
-  t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-  t.flipY = flipY; t.anisotropy = Math.min(LOW ? 2 : QUALITY === 'med' ? 4 : 8, maxAniso);
-  if (repeat) t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  return t;
+const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.5, 9000);
+camera.rotation.order = 'YXZ';
+const rig = new THREE.Group(); rig.add(camera); scene.add(rig);
+
+// water, sand rim, land
+const water = new THREE.Mesh(new THREE.PlaneGeometry(30000, 30000), new THREE.MeshLambertMaterial({ color: '#4f8db3' }));
+water.rotation.x = -Math.PI / 2; water.position.y = -3; scene.add(water);
+function flatPoly(P, y, color, polyOffset = 0) {
+  const s = new THREE.Shape(P.map(([x, z]) => new THREE.Vector2(x, -z)));
+  const g = new THREE.ShapeGeometry(s); g.rotateX(-Math.PI / 2);
+  const m = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color, polygonOffset: !!polyOffset, polygonOffsetFactor: polyOffset, polygonOffsetUnits: polyOffset }));
+  m.position.y = y; scene.add(m); return m;
+}
+flatPoly(offsetPoly(ISLAND, 32), -1.2, '#cdbb92');
+flatPoly(offsetPoly(PIER, 18), -1.2, '#cdbb92');
+flatPoly(ISLAND, 0, '#4b4e53');
+flatPoly(PIER, 0, '#4b4e53');
+flatPoly(CAUSEWAY, 0.05, '#4b4e53');
+{ // diagonal boulevard surface over the sidewalks
+  const ab = DIAG_B.clone().sub(DIAG_A), len = ab.length();
+  const g = new THREE.PlaneGeometry(len, DIAG_HW * 2); g.rotateX(-Math.PI / 2);
+  const m = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color: '#4b4e53', polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+  m.position.set((DIAG_A.x + DIAG_B.x) / 2, 0.32, (DIAG_A.y + DIAG_B.y) / 2); m.rotation.y = Math.atan2(-ab.y, ab.x); scene.add(m);
 }
 
-// photo sky (Poly Haven, CC0). Sampled with three's equirect convention so env reflections line up with it.
-const skyTex = loadTex(LOW ? 'assets/sky/sky_2k.jpg' : 'assets/sky/sky_4k.jpg', true, false, true);
-skyTex.wrapS = THREE.RepeatWrapping;
-const sky = new THREE.Mesh(new THREE.SphereGeometry(1000, 32, 16), new THREE.ShaderMaterial({
-  side: THREE.BackSide, depthWrite: false, fog: false,
-  uniforms: { map: { value: skyTex }, hor: { value: scene.fog.color } },
-  vertexShader: `varying vec3 vD; void main(){ vD = position; vec4 p = projectionMatrix*modelViewMatrix*vec4(position,1.); gl_Position = p.xyww; }`,
-  fragmentShader: `uniform sampler2D map; uniform vec3 hor; varying vec3 vD;
-    void main(){ vec3 d = normalize(vD);
-      vec2 uv = vec2(atan(d.z, d.x) * 0.1591549 + 0.5, asin(clamp(d.y, -1., 1.)) * 0.3183099 + 0.5);
-      vec3 c = texture2D(map, uv).rgb;
-      c = mix(c, hor, smoothstep(0.05, -0.03, d.y));   // below the horizon: the same haze colour as the fog
-      gl_FragColor = vec4(c, 1.);
-      #include <tonemapping_fragment>
-      #include <colorspace_fragment>
-    }`
-}));
-sky.frustumCulled = false; sky.renderOrder = -10; scene.add(sky);
-// image-based reflections for the PBR facades (glass towers reflect the sky)
-let envMap = null;
-const buildingMats = [];
-if (!LOW) {
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  texLoader.load('assets/sky/sky_1k.jpg', t => {
-    t.mapping = THREE.EquirectangularReflectionMapping; t.colorSpace = THREE.SRGBColorSpace;
-    envMap = pmrem.fromEquirectangular(t).texture; t.dispose(); pmrem.dispose();
-    for (const m of buildingMats) { m.envMap = envMap; m.needsUpdate = true; }
+// all boxes: one instanced mesh, unit box with a vertical shade gradient baked into vertex colours
+const unit = new THREE.BoxGeometry(1, 1, 1); unit.translate(0, 0.5, 0);
+{
+  const pos = unit.attributes.position, nrm = unit.attributes.normal, col = new Float32Array(pos.count * 3);
+  for (let k = 0; k < pos.count; k++) {
+    const v = nrm.getY(k) > 0.5 ? 1.12 : lerp(0.66, 1.0, pos.getY(k));
+    col[k * 3] = col[k * 3 + 1] = col[k * 3 + 2] = v;
+  }
+  unit.setAttribute('color', new THREE.BufferAttribute(col, 3));
+}
+const boxMesh = new THREE.InstancedMesh(unit, new THREE.MeshLambertMaterial({ vertexColors: true }), boxes.length);
+{
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), p = new THREE.Vector3(), s = new THREE.Vector3();
+  boxes.forEach((b, k) => {
+    q.setFromAxisAngle(up, b.ry); p.set(b.x, b.y, b.z); s.set(b.w, b.h, b.d);
+    boxMesh.setMatrixAt(k, m.compose(p, q, s)); boxMesh.setColorAt(k, b.c);
   });
 }
+boxMesh.frustumCulled = false;
+scene.add(boxMesh);
 
-// ---------------------------------------------------------------- city
-// 10 x 10 blocks of 28 m lots split into 27x27, 12.5x27 or 12.5x12.5 building plots; each plot gets a baked
-// Blender building (blender/designs/*.py). A ring of cheap filler blocks surrounds the playable city.
-const N = 10, PITCH = 42, STREET = 14, HALF = N * PITCH / 2, ROAD = 4.6;   // ROAD = half carriageway width
-const bMinX = [], bMaxX = [], bMinZ = [], bMaxZ = [], bMinY = [], bH = [];   // collision boxes (y from bMinY to bH)
-let nB = 0;
-const CELL = 20, grid = new Map(), EMPTY = [];
-const gkey = (ix, iz) => (ix + 200) * 1000 + (iz + 200);
-function queryCell(x, z) { return grid.get(gkey(Math.floor(x / CELL), Math.floor(z / CELL))) || EMPTY; }
-function addB(x0, y0, z0, x1, y1, z1) {
-  bMinX.push(x0); bMaxX.push(x1); bMinZ.push(z0); bMaxZ.push(z1); bMinY.push(y0); bH.push(y1);
-  const i = nB++;
-  for (let ix = Math.floor((x0 - 1) / CELL); ix <= Math.floor((x1 + 1) / CELL); ix++)
-    for (let iz = Math.floor((z0 - 1) / CELL); iz <= Math.floor((z1 + 1) / CELL); iz++) {
-      const k = gkey(ix, iz); if (!grid.has(k)) grid.set(k, []); grid.get(k).push(i);
-    }
-}
-// lot: 0 = 27x27, 1 = 12.5x27 (long side along z), 2 = 12.5x12.5. coll = collision boxes from the bake's info.json
-// (design units: x, y, z-up), extra = visual-only boxes for the far LOD (crowns, spires). lod = far-LOD facade colour.
-const VARIANTS = [
-  { id: 'midrise_red', lot: 1, lod: 0x8a5a48, coll: [[-6.25, -13.5, 0, 6.25, 13.5, 26.5]], extra: [] },
-  { id: 'midrise_tan', lot: 1, lod: 0xae977c, coll: [[-6.25, -13.5, 0, 6.25, 13.5, 32.6]], extra: [] },
-  { id: 'corner_shop', lot: 2, lod: 0xb39878, coll: [[-6.25, -6.25, 0, 6.25, 6.25, 19.4]], extra: [] },
-  { id: 'slim_tower', lot: 2, lod: 0x9b9893, coll: [[-6.25, -6.25, 0, 6.25, 6.25, 71], [-4.75, -4.75, 71, 4.75, 4.75, 77]], extra: [] },
-  { id: 'office', lot: 0, lod: 0x8e8d89, coll: [[-13.5, -13.5, 0, 13.5, 13.5, 54.1], [-7, -6, 54.1, 7, 6, 59.1]], extra: [] },
-  { id: 'deco_tower', lot: 0, lod: 0xb2a996, coll: [[-13.5, -13.5, 0, 13.5, 13.5, 46.6], [-10.5, -10.5, 46.6, 10.5, 10.5, 73.6], [-7, -7, 73.6, 7, 7, 91.6]],
-    extra: [[-5, -5, 91.6, 5, 5, 103.6], [-0.5, -0.5, 103.6, 0.5, 0.5, 119.6]] },
-  { id: 'glass_tower', lot: 0, lod: 0x4d6476, coll: [[-13.5, -13.5, 0, 13.5, 13.5, 11.1], [-11.5, -11.5, 11.1, 11.5, 11.5, 127.4], [-8.5, -8.5, 127.4, 8.5, 8.5, 137.6]],
-    extra: [[-0.4, -0.4, 137.6, 0.4, 0.4, 162]] },
-];
-const FILLER_PAL = [0x8a8f99, 0xa39b8f, 0x8d6e5d, 0x6f8296, 0x9aa5ae, 0xb3a58c, 0x6a7380, 0x9b7f6a];
-const TINTS = [[1, 1, 1], [1, 0.95, 0.9], [0.93, 0.96, 1], [0.97, 0.93, 0.88], [1, 0.98, 0.94], [0.9, 0.9, 0.9]];
-const bld = [];   // placed buildings: { v, x, z, hw, mat, tint, boxes: [{ mat, col }] }
-{
-  const rnd = mulberry32(1337);
-  const boxMat = (r) => new THREE.Matrix4().compose(new V3((r[0] + r[3]) / 2, r[1], (r[2] + r[5]) / 2), new THREE.Quaternion(), new V3(r[3] - r[0], r[4] - r[1], r[5] - r[2]));
-  function place(v, cx, cz, rot, sy) {
-    const V = VARIANTS[v], c = Math.cos(rot), s = Math.sin(rot);
-    const t = TINTS[Math.floor(rnd() * TINTS.length)], br = 0.88 + rnd() * 0.17;
-    const tint = new THREE.Color(t[0] * br, t[1] * br, t[2] * br);
-    const lodCol = new THREE.Color().setHex(V.lod).multiply(tint);
-    const b = { v, x: cx, z: cz, hw: V.lot === 0 ? 13.5 : V.lot === 1 ? 13.5 : 6.25, tint, boxes: [],
-      mat: new THREE.Matrix4().compose(new V3(cx, 0, cz), new THREE.Quaternion().setFromAxisAngle(UP, rot), new V3(1, sy, 1)) };
-    const tr = (box, collide) => {   // design (x, y, z-up) -> three (x, z, -y), then rotate about Y and place
-      const ax = box[0], az = -box[4], bx = box[3], bz = -box[1];
-      const x1 = ax * c + az * s, z1 = -ax * s + az * c, x2 = bx * c + bz * s, z2 = -bx * s + bz * c;
-      const r = [cx + Math.min(x1, x2), box[2] * sy, cz + Math.min(z1, z2), cx + Math.max(x1, x2), box[5] * sy, cz + Math.max(z1, z2)];
-      if (collide) addB(r[0], r[1], r[2], r[3], r[4], r[5]);
-      b.boxes.push({ mat: boxMat(r), col: lodCol });
-    };
-    V.coll.forEach(x => tr(x, true)); V.extra.forEach(x => tr(x, false));
-    bld.push(b);
-  }
-  function filler(x0, z0, x1, z1, h, solid = true) {
-    const col = new THREE.Color().setHex(FILLER_PAL[Math.floor(rnd() * FILLER_PAL.length)]).multiplyScalar(0.85 + rnd() * 0.2);
-    if (solid) addB(x0, 0, z0, x1, h, z1);
-    bld.push({ v: -1, x: (x0 + x1) / 2, z: (z0 + z1) / 2, hw: 14, boxes: [{ mat: boxMat([x0, 0, z0, x1, h, z1]), col }] });
-  }
-  const pick = (opts) => { let s = 0; for (const o of opts) s += o[1]; let r = rnd() * s; for (const o of opts) { r -= o[1]; if (r <= 0) return o[0]; } return opts[0][0]; };
-  const R90 = Math.PI / 2, B = PITCH - STREET, RING = 12;
-  for (let i = -RING; i < N + RING; i++) for (let j = -RING; j < N + RING; j++) {
-    const x0 = -HALF + i * PITCH + STREET / 2, z0 = -HALF + j * PITCH + STREET / 2;
-    const cx = x0 + B / 2, cz = z0 + B / 2, d = Math.hypot(cx, cz);
-    if (i < 0 || j < 0 || i >= N || j >= N) {   // filler ring: plain boxes, lower further out
-      const out = Math.max(-i - 1, -j - 1, i - N, j - N, 0), hmax = Math.max(14, 55 - out * 6), solid = out < 3;
-      if (rnd() < 0.5) filler(x0 + 0.5, z0 + 0.5, x0 + B - 0.5, z0 + B - 0.5, 14 + rnd() * hmax, solid);
-      else { filler(x0 + 0.5, z0 + 0.5, x0 + 13, z0 + B - 0.5, 12 + rnd() * hmax, solid); filler(x0 + 15, z0 + 0.5, x0 + B - 0.5, z0 + B - 0.5, 12 + rnd() * hmax, solid); }
-      continue;
-    }
-    const core = Math.exp(-((d / 150) ** 2)), pFull = 0.2 + 0.42 * core, r = rnd();
-    if (r < pFull) {
-      const v = pick([[4, 0.45 - 0.2 * core], [5, 0.2 + 0.1 * core], [6, 0.12 + 0.35 * core]]);
-      place(v, cx, cz, Math.floor(rnd() * 4) * R90, 0.85 + rnd() * 0.3);
-    } else if (r < pFull + (1 - pFull) * 0.5) {
-      for (const hx of [x0 + 6.75, x0 + 21.25]) place(rnd() < 0.5 ? 0 : 1, hx, cz, rnd() < 0.5 ? 0 : Math.PI, 0.9 + rnd() * 0.3);
-    } else {
-      for (const hx of [x0 + 6.75, x0 + 21.25]) for (const hz of [z0 + 6.75, z0 + 21.25])
-        place(rnd() < 0.12 + 0.4 * core ? 3 : 2, hx, hz, Math.floor(rnd() * 4) * R90, 0.88 + rnd() * 0.3);
-    }
-  }
-}
-// far LOD: every building as its collision boxes (+crowns/spires) with procedural windows; near buildings use the
-// baked models. One draw call for all far buildings + one per building model.
-const lodMat = new THREE.ShaderMaterial({
-  uniforms: { sunDir: { value: sunDir }, sunL: { value: sunL }, skyL: { value: skyL }, fogColor: { value: scene.fog.color }, fogNear: { value: scene.fog.near }, fogFar: { value: scene.fog.far } },
-  vertexShader: `varying vec3 vW; varying vec3 vN; varying vec3 vC; varying float vFog;
-    void main(){ vec4 wp = modelMatrix * instanceMatrix * vec4(position,1.); vW = wp.xyz;
-      vN = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * normal);
-      #ifdef USE_INSTANCING_COLOR
-        vC = instanceColor;
-      #else
-        vC = vec3(.5);
-      #endif
-      vec4 mv = viewMatrix * wp; vFog = -mv.z; gl_Position = projectionMatrix * mv; }`,
-  fragmentShader: `uniform vec3 sunDir, sunL, skyL, fogColor; uniform float fogNear, fogFar; varying vec3 vW; varying vec3 vN; varying vec3 vC; varying float vFog;
-    ${HAZE_GLSL}
-    void main(){ vec3 n = normalize(vN); vec3 lit = sunL * max(dot(n, sunDir), 0.) + skyL * (0.8 + 0.2 * n.y);
-      vec3 col = vC * lit;
-      if (abs(n.y) < 0.5) {
-        float horiz = abs(n.x) > 0.5 ? vW.z : vW.x; vec2 g = vec2(horiz / 2.6, vW.y / 3.6); vec2 f = fract(g);
-        float win = step(0.18, f.x) * step(f.x, 0.82) * step(0.25, f.y) * step(f.y, 0.85) * step(4.5, vW.y);
-        float rnd = fract(sin(dot(floor(g), vec2(12.9898, 78.233))) * 43758.5453);
-        vec3 wc = mix(vec3(0.03, 0.04, 0.055), skyL * 0.9, rnd * rnd);
-        col = mix(col, wc, win * 0.85);
-      } else if (n.y > 0.5) { col = vec3(0.16, 0.155, 0.15) * lit; }
-      col *= mix(0.6, 1.0, clamp(vW.y / 12., 0., 1.));
-      gl_FragColor = vec4(mix(col, fogColor, haze(vFog, fogNear, fogFar)), 1.);
-      #include <tonemapping_fragment>
-      #include <colorspace_fragment>
-    }`
-});
-let lodBoxes = 0; for (const b of bld) lodBoxes += b.boxes.length;
-const unitBox = new THREE.BoxGeometry(1, 1, 1); unitBox.translate(0, 0.5, 0);
-const lodMesh = new THREE.InstancedMesh(unitBox, lodMat, lodBoxes);
-lodMesh.frustumCulled = false; scene.add(lodMesh);
-const detail = VARIANTS.map(() => null);   // InstancedMesh per variant once its model has loaded
-const varCount = VARIANTS.map((_, v) => bld.filter(b => b.v === v).length);
-const LOD_R = Q.lodR;
-let lodX = 1e9, lodZ = 1e9;
-function updateCityLOD(px, pz, force) {
-  if (!force && (px - lodX) ** 2 + (pz - lodZ) ** 2 < 16) return;
-  lodX = px; lodZ = pz;
-  const cnt = VARIANTS.map(() => 0); let nl = 0;
-  for (const b of bld) {
-    const dx = Math.max(Math.abs(px - b.x) - b.hw, 0), dz = Math.max(Math.abs(pz - b.z) - b.hw, 0);
-    const m = b.v >= 0 ? detail[b.v] : null;
-    if (m && dx * dx + dz * dz < LOD_R * LOD_R) { const k = cnt[b.v]++; m.setMatrixAt(k, b.mat); m.setColorAt(k, b.tint); }
-    else for (const x of b.boxes) { lodMesh.setMatrixAt(nl, x.mat); lodMesh.setColorAt(nl, x.col); nl++; }
-  }
-  lodMesh.count = nl; lodMesh.instanceMatrix.needsUpdate = true; if (lodMesh.instanceColor) lodMesh.instanceColor.needsUpdate = true;
-  detail.forEach((m, v) => { if (!m) return; m.count = cnt[v]; m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; });
-}
-updateCityLOD(0, 0, true);
-// baked building models: geometry (GLB with tangents) + colour / normal / ORM (G rough, B metal) atlases
-{
-  const gltf = new GLTFLoader(LM);
-  VARIANTS.forEach((V, v) => {
-    if (!varCount[v]) return;
-    const base = `assets/city/${V.id}/`;
-    const map = loadTex(base + (QUALITY === 'high' ? 'color.webp' : 'color_1k.webp'), true);
-    let mat;
-    if (LOW) mat = new THREE.MeshLambertMaterial({ map });
-    else {
-      const orm = loadTex(base + 'orm.webp', false);
-      mat = new THREE.MeshStandardMaterial({ map, normalMap: loadTex(base + (QUALITY === 'high' ? 'normal.webp' : 'normal_1k.webp'), false), roughnessMap: orm, metalnessMap: orm, roughness: 1, metalness: 1, envMap, envMapIntensity: 0.75 });
-      buildingMats.push(mat);
-      // stronger sky reflections on metallic / glass parts (curtain walls read as reflective glass, not black)
-      mat.onBeforeCompile = sh => { sh.fragmentShader = sh.fragmentShader.replace('#include <lights_fragment_maps>', '#include <lights_fragment_maps>\n  radiance *= 1.0 + 3.2 * metalnessFactor;'); };
-    }
-    gltf.load(base + 'model.glb', g => {
-      let geo = null;
-      g.scene.updateMatrixWorld(true);
-      g.scene.traverse(o => { if (o.isMesh && !geo) { geo = o.geometry.clone(); geo.applyMatrix4(o.matrixWorld); } });
-      if (!geo) { console.warn('no mesh in ' + V.id); return; }
-      const m = new THREE.InstancedMesh(geo, mat, varCount[v]);
-      m.frustumCulled = false; m.count = 0; m.castShadow = m.receiveShadow = Q.shadow > 0;
-      m.setColorAt(0, new THREE.Color(1, 1, 1));
-      detail[v] = m; scene.add(m);
-      updateCityLOD(lodX, lodZ, true);
-    });
-  });
-}
-// ---------------------------------------------------------------- ground: PBR, procedural street layout
-// Roads (asphalt, worn markings, ladder crosswalks, stop bars, manholes, storm drains, damp low-roughness patches),
-// raised sidewalk slabs with paving joints and granite curbs, contact darkening at building bases. Lit, shadowed
-// and fogged by three's standard pipeline (MeshStandardMaterial + injected albedo / roughness).
-const asphaltTex = loadTex('assets/ground/asphalt.webp', true, true);
-const walkTex = loadTex('assets/ground/sidewalk.webp', true, true);
-const CURB_H = 0.12;
-const GROUND_FN = `
-  const float P=${PITCH.toFixed(1)}, S=${STREET.toFixed(1)}, H=${HALF.toFixed(1)}, R=${ROAD.toFixed(1)};
-  float ghash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-  vec3 groundColor(vec3 w, out float rough){
-    vec2 l = mod(w.xz + H, P); vec2 d = min(l, P - l);
-    vec2 L = floor((w.xz + H) / P + 0.5) * P - H; vec2 dl = w.xz - L;     // nearest street lines / offsets
-    float dm = min(d.x, d.y);
-    float roadX = step(d.x, R), roadZ = step(d.y, R), road = max(roadX, roadZ), inter = roadX * roadZ;
-    float lowf = texture2D(asphalt, w.xz / 157.).r;
-    vec3 asp = mix(texture2D(asphalt, w.xz / 6.).rgb, texture2D(asphalt, w.zx / 17. + .37).rgb, .45) * vec3(.98, .96, .93);
-    asp *= .92 + .16 * step(.5, fract(floor((roadX > .5 ? w.z : w.x) / 9.) * .37));   // repaved strips
-    vec3 pav = texture2D(walk, w.xz / 3.).rgb;
-    vec2 sj = abs(fract(w.xz / 1.5) - .5);
-    pav *= vec3(.82, .79, .74) * (.88 + .2 * ghash(floor(w.xz / 1.5))) * mix(1., .68, smoothstep(.46, .49, max(sj.x, sj.y)));
-    vec3 col = mix(pav, asp, road);
-    rough = mix(.86, .93, road);
-    float curb = (1. - road) * step(dm, R + .3);
-    col = mix(col, vec3(.34, .33, .31), curb);
-    float lat = roadX > .5 ? d.x : d.y, along = roadX > .5 ? w.z : w.x;
-    float wear = .55 + .45 * smoothstep(.3, .62, texture2D(asphalt, w.xz / 2.1).g);
-    float yel = (1. - inter) * road * step(.07, lat) * step(lat, .19);
-    float edgeL = (1. - inter) * road * step(abs(lat - (R - .35)), .06);
-    float cwX = roadX * (1. - roadZ) * step(R + .6, d.y) * step(d.y, R + 3.4) * step(.5, fract(w.x / 1.2 + .25));
-    float cwZ = roadZ * (1. - roadX) * step(R + .6, d.x) * step(d.x, R + 3.4) * step(.5, fract(w.z / 1.2 + .25));
-    float barsX = 0.;
-    float barsZ = 0.;
-    float stopX = roadX * (1. - roadZ) * step(R + 3.7, d.y) * step(d.y, R + 4.15) * step(0., dl.x * dl.y);
-    float stopZ = roadZ * (1. - roadX) * step(R + 3.7, d.x) * step(d.x, R + 4.15) * step(dl.x * dl.y, 0.);
-    float white = clamp(edgeL + cwX + cwZ + barsX + barsZ + stopX + stopZ, 0., 1.);
-    col = mix(col, vec3(.86, .85, .82), white * wear);
-    col = mix(col, vec3(.62, .44, .07), yel * wear);
-    rough = mix(rough, .6, max(white, yel));
-    // manholes on the lane centres and storm drains at the curb before each crosswalk
-    float mr = length(vec2(lat - 2.3, mod(along + 4., 21.) - 10.5));
-    float mh = (1. - inter) * road * (1. - step(.4, mr));
-    col = mix(col, vec3(.09, .085, .08) * (.8 + .4 * step(.5, fract(mr * 9.))), mh);
-    float alongC = roadX > .5 ? d.y : d.x;
-    float drain = (1. - inter) * road * step(R - .5, lat) * step(alongC, R + 5.2) * step(R + 4.3, alongC);
-    col = mix(col, vec3(.03) + .05 * step(.5, fract(along * 6.)), drain);
-    // damp patches on the asphalt (low roughness -> sky reflections), slightly darker
-    float wet = smoothstep(.6, .7, lowf) * road * (1. - white);
-    rough = mix(rough, .22, wet); col *= 1. - .3 * wet;
-    // contact darkening at building bases (lots start at S/2), large-scale grime
-    col *= 1. - .4 * (1. - road) * smoothstep(S * .5 - 1.6, S * .5 + .2, dm);
-    col *= .82 + .36 * lowf;
-    return col;
-  }`;
-function groundMaterial() {
-  const m = new THREE.MeshStandardMaterial({ roughness: 0.9, metalness: 0, envMap, envMapIntensity: 0.8 });
-  m.onBeforeCompile = sh => {
-    sh.uniforms.asphalt = { value: asphaltTex }; sh.uniforms.walk = { value: walkTex };
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vW;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\n  vec4 gw = vec4(transformed, 1.0);\n  #ifdef USE_INSTANCING\n    gw = instanceMatrix * gw;\n  #endif\n  vW = (modelMatrix * gw).xyz;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vW; uniform sampler2D asphalt, walk;\n' + GROUND_FN)
-      .replace('#include <map_fragment>', '#include <map_fragment>\n  float gRough; diffuseColor.rgb = groundColor(vW, gRough);')
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = gRough;');
-  };
-  if (!LOW) buildingMats.push(m);
-  return m;
-}
-const ground = new THREE.Mesh(new THREE.PlaneGeometry(3000, 3000).rotateX(-Math.PI / 2), groundMaterial());
-ground.receiveShadow = true; scene.add(ground);
-// raised sidewalk slab per block (curb height CURB_H); its top shows sidewalks, its sides the curb faces
-{
-  const nBlk = N + 4, slabs = new THREE.InstancedMesh(new THREE.BoxGeometry(1, CURB_H, 1).translate(0, CURB_H / 2, 0), groundMaterial(), nBlk * nBlk);
-  let k = 0; const M = new THREE.Matrix4(), w = PITCH - 2 * ROAD;
-  for (let i = -2; i < N + 2; i++) for (let j = -2; j < N + 2; j++) {
-    M.compose(new V3(-HALF + (i + 0.5) * PITCH, 0, -HALF + (j + 0.5) * PITCH), new THREE.Quaternion(), new V3(w, 1, w)); slabs.setMatrixAt(k++, M);
-  }
-  slabs.receiveShadow = true; scene.add(slabs);
-}
-
-// ---------------------------------------------------------------- traffic signal timing (shared by cars, pedestrians, lights)
-// per intersection: 0-10 s N/S green, 10-12 N/S yellow, 12-22 E/W green, 22-24 E/W yellow (all red otherwise)
-const SIG_C = 24;
-const sigOffset = (ix, iz) => ((ix * 3 + iz * 5) % 6) * 4;
-function sigState(ix, iz, axis, t) {   // axis 0 = traffic along z (N/S), 1 = along x (E/W). 0 green, 1 yellow, 2 red
-  const u = ((t + sigOffset(ix, iz)) % SIG_C + SIG_C) % SIG_C;
-  if (axis === 0) return u < 10 ? 0 : u < 12 ? 1 : 2;
-  return u >= 12 && u < 22 ? 0 : u >= 22 ? 1 : 2;
-}
-function walkState(ix, iz, crossAxis, t) {   // crossing the road that carries `crossAxis` traffic: 0 walk, 1 flashing, 2 don't
-  const u = ((t + sigOffset(ix, iz)) % SIG_C + SIG_C) % SIG_C;
-  if (crossAxis === 0) return u >= 12 && u < 19 ? 0 : u >= 19 && u < 22 ? 1 : 2;
-  return u < 7 ? 0 : u < 10 ? 1 : 2;
-}
-let worldT = 0;   // runs in menu and play
-
-// ---------------------------------------------------------------- street furniture (merged vertex-coloured parts, instanced, distance-culled)
-function part(geo, hex, x, y, z, ry = 0, bright = 1) {
-  if (geo.index) geo = geo.toNonIndexed();
-  if (ry) geo.rotateY(ry);
-  geo.translate(x, y, z);
-  const c = new THREE.Color(hex).multiplyScalar(bright), n = geo.attributes.position.count, a = new Float32Array(n * 3);
-  for (let i = 0; i < n; i++) { a[i * 3] = c.r; a[i * 3 + 1] = c.g; a[i * 3 + 2] = c.b; }
-  geo.setAttribute('color', new THREE.BufferAttribute(a, 3));
-  for (const k of Object.keys(geo.attributes)) if (k !== 'position' && k !== 'normal' && k !== 'color') geo.deleteAttribute(k);
-  return geo;
-}
-const Box = (w, h, d) => new THREE.BoxGeometry(w, h, d);
-const Cyl = (r1, r2, h, s = 8) => new THREE.CylinderGeometry(r1, r2, h, s);
-const Sph = (r, d = 1) => new THREE.IcosahedronGeometry(r, d);
-const propMat = Q.std ? new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, metalness: 0.1 }) : new THREE.MeshLambertMaterial({ vertexColors: true });
-const lensMat = new THREE.MeshBasicMaterial({ toneMapped: false });
-// a set of static instances that only draws the ones within `radius` of the player (rebuilt when the player moves)
-class CullSet {
-  constructor(geo, mat, items, opts = {}) {
-    this.items = items; this.mesh = new THREE.InstancedMesh(geo, mat, Math.max(1, items.length)); this.mesh.count = 0;
-    this.mesh.frustumCulled = false; this.mesh.castShadow = !!opts.shadow && Q.shadow > 0; this.mesh.receiveShadow = Q.shadow > 0;
-    this.vis = []; this.mul = opts.radius || 1; if (opts.color) this.mesh.setColorAt(0, new THREE.Color(1, 1, 1));
-    scene.add(this.mesh);
-  }
-  update(px, pz, R) {
-    const m = this.mesh, R2 = (R * this.mul) ** 2; let n = 0; this.vis.length = 0;
-    for (const it of this.items) {
-      if ((it.x - px) ** 2 + (it.z - pz) ** 2 > R2) continue;
-      m.setMatrixAt(n, it.m); if (it.c && m.instanceColor) m.setColorAt(n, it.c); this.vis.push(it); n++;
-    }
-    m.count = n; m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true;
-  }
-}
-const sets = [];
-let lensSet = null;
-const SHOW = { geo: {} };
-{
-  const rnd = mulberry32(4242);
-  const lines = []; for (let k = 0; k <= N; k++) lines.push(-HALF + k * PITCH);
-  const ext = lines.concat([-HALF - PITCH, HALF + PITCH]);
-  const LIM = HALF + PITCH;
-  const item = (x, z, ry, s = 1, c = null, y = CURB_H) => ({ x, z, c, m: new THREE.Matrix4().compose(new V3(x, y, z), new THREE.Quaternion().setFromAxisAngle(UP, ry), new V3(s, s, s)) });
-  const SW = ROAD + 0.55;   // pole line just behind the curb
-  // NYC cobra-head lamp (arm along local +x toward the road) with a one-way sign
-  const lampGeo = mergeGeometries([
-    part(Cyl(0.13, 0.16, 0.7), 0x2c302c, 0, 0.35, 0), part(Cyl(0.07, 0.09, 7.6), 0x56605a, 0, 4.1, 0),
-    part(Box(2.0, 0.09, 0.09), 0x56605a, 1.0, 7.8, 0), part(Box(0.75, 0.16, 0.34), 0x4a4f4a, 2.1, 7.78, 0),
-    part(Box(0.6, 0.03, 0.26), 0xd8d4c4, 2.1, 7.69, 0, 1.0), part(Box(0.03, 0.3, 0.9), 0x111111, 0.1, 3.3, 0), part(Box(0.035, 0.12, 0.6), 0xeeeeee, 0.1, 3.3, 0)]);
-  // signal pole: mast arm with two 3-lens heads (lenses are a separate dynamic set), pedestrian head, street-name blades
-  const head = (x) => [part(Box(0.36, 1.05, 0.26), 0xd9a400, x, 6.0, 0), part(Box(0.5, 1.2, 0.03), 0x111111, x, 6.0, -0.14),
-    ...[6.33, 6.0, 5.67].map(y => part(Box(0.26, 0.04, 0.16), 0xc99a00, x, y + 0.13, 0.21))];
-  const sigGeo = mergeGeometries([part(Cyl(0.13, 0.17, 7.2), 0x5d665f, 0, 3.6, 0), part(Box(5.0, 0.13, 0.13), 0x5d665f, 2.5, 6.65, 0),
-    ...head(2.4), ...head(4.6), part(Box(0.34, 0.36, 0.3), 0xd9a400, 0.26, 2.9, 0), part(Box(0.3, 0.22, 0.4), 0x2c302c, 0, 1.1, 0.2),
-    part(Box(1.3, 0.22, 0.03), 0x0d5a2a, 0, 7.45, 0), part(Box(0.03, 0.22, 1.3), 0x0d5a2a, 0, 7.75, 0)]);
-  // tree in a sidewalk pit (soil + steel guard)
-  const treeGeo = mergeGeometries([part(Box(1.3, 0.02, 1.3), 0x4a3826, 0, 0.012, 0), part(Box(1.36, 0.25, 0.04), 0x222222, 0, 0.13, 0.66), part(Box(1.36, 0.25, 0.04), 0x222222, 0, 0.13, -0.66),
-    part(Cyl(0.1, 0.15, 2.8, 6), 0x4a3a2a, 0, 1.4, 0),
-    part(Sph(1.35), 0x58803a, 0, 4.0, 0), part(Sph(1.05, 0), 0x6a9444, 0.75, 4.8, 0.3), part(Sph(1.0, 0), 0x4f7434, -0.7, 4.6, -0.45),
-    part(Sph(0.9, 0), 0x628c3e, 0.1, 5.3, -0.6), part(Sph(0.85, 0), 0x557d38, -0.4, 3.6, 0.8)]);
-  { const c = treeGeo.attributes.color, r = mulberry32(31);
-    for (let i = 0; i < c.count; i += 3) { if (c.getY(i) < c.getX(i) * 1.15) continue; const f = 0.78 + r() * 0.42, h = r() * 0.08;
-      for (let k = 0; k < 3; k++) c.setXYZ(i + k, c.getX(i + k) * f * (1 + h), c.getY(i + k) * f, c.getZ(i + k) * f * (1 - h)); } }
-  const canGeo = mergeGeometries([part(Cyl(0.3, 0.26, 0.85, 10), 0x1d3a26, 0, 0.43, 0), part(Cyl(0.31, 0.31, 0.06, 10), 0x0f1f14, 0, 0.86, 0), part(Cyl(0.26, 0.26, 0.02, 10), 0x111111, 0, 0.84, 0)]);
-  const hydGeo = mergeGeometries([part(Cyl(0.13, 0.15, 0.62, 8), 0xb8a020, 0, 0.31, 0), part(Sph(0.14, 1), 0xb8a020, 0, 0.64, 0), part(Cyl(0.06, 0.06, 0.38, 6).rotateZ(Math.PI / 2), 0xb8a020, 0, 0.42, 0),
-    part(Cyl(0.09, 0.09, 0.06, 6), 0x9a3020, 0, 0.78, 0), part(Cyl(0.2, 0.2, 0.05, 8), 0x8a7a20, 0, 0.03, 0)]);
-  const mailGeo = mergeGeometries([part(Box(0.52, 0.95, 0.5), 0x1b3f8a, 0, 0.6, 0), part(Cyl(0.26, 0.26, 0.5, 10, 1).rotateX(Math.PI / 2), 0x1b3f8a, 0, 1.08, 0),
-    ...[[-0.2, -0.2], [0.2, -0.2], [-0.2, 0.2], [0.2, 0.2]].map(([x, z]) => part(Box(0.05, 0.14, 0.05), 0x111111, x, 0.07, z))]);
-  const newsGeo = mergeGeometries([part(Box(0.45, 1.0, 0.45), 0xb02020, -0.5, 0.5, 0), part(Box(0.45, 1.05, 0.45), 0x2050b0, 0, 0.52, 0), part(Box(0.45, 0.95, 0.45), 0xd0b020, 0.5, 0.47, 0),
-    part(Box(0.36, 0.3, 0.02), 0x222222, -0.5, 0.75, 0.23), part(Box(0.36, 0.3, 0.02), 0x222222, 0, 0.78, 0.23), part(Box(0.36, 0.3, 0.02), 0x222222, 0.5, 0.72, 0.23)]);
-  const benchGeo = mergeGeometries([part(Box(1.8, 0.06, 0.45), 0x5a4030, 0, 0.45, 0), part(Box(1.8, 0.4, 0.05), 0x5a4030, 0, 0.75, -0.2),
-    part(Box(0.06, 0.45, 0.45), 0x222222, -0.8, 0.22, 0), part(Box(0.06, 0.45, 0.45), 0x222222, 0.8, 0.22, 0)]);
-  // bus shelter (open toward local +z = the road), lit ad panel at one end, bench inside
-  const shelterGeo = mergeGeometries([part(Box(3.6, 0.08, 1.5), 0x55595c, 0, 2.5, 0), part(Box(3.6, 2.4, 0.03), 0x9fb4c0, 0, 1.25, -0.72),
-    part(Box(0.03, 2.4, 1.4), 0x9fb4c0, -1.78, 1.25, 0), part(Box(0.04, 1.8, 1.2), 0xe8e4d8, 1.78, 1.2, 0, 1.6),
-    ...[[-1.78, -0.72], [1.78, -0.72], [-1.78, 0.72], [1.78, 0.72]].map(([x, z]) => part(Box(0.07, 2.5, 0.07), 0x3a3d40, x, 1.25, z)),
-    part(Box(2.2, 0.06, 0.4), 0x666a6e, -0.2, 0.45, -0.45), part(Box(0.05, 2.0, 0.05), 0x3a3d40, 2.4, 1.0, 0.6), part(Box(0.5, 0.35, 0.03), 0x2050a0, 2.4, 2.0, 0.6)]);
-  // subway entrance: dark stair opening with green iron railings and two green globe lamps
-  const subGeo = mergeGeometries([part(Box(1.7, 0.02, 3.4), 0x050505, 0, 0.01, 0), part(Box(0.06, 1.0, 3.4), 0x1d3a26, -0.88, 0.5, 0), part(Box(0.06, 1.0, 3.4), 0x1d3a26, 0.88, 0.5, 0),
-    part(Box(1.82, 1.0, 0.06), 0x1d3a26, 0, 0.5, -1.72), part(Box(0.04, 1.6, 0.04), 0x1d3a26, -0.88, 0.8, 1.7), part(Box(0.04, 1.6, 0.04), 0x1d3a26, 0.88, 0.8, 1.7),
-    part(Sph(0.16), 0x40c060, -0.88, 1.7, 1.7, 0, 1.8), part(Sph(0.16), 0x40c060, 0.88, 1.7, 1.7, 0, 1.8)]);
-  const L = { lamp: [], sig: [], tree: [], can: [], hyd: [], mail: [], news: [], bench: [], shelter: [], sub: [], lens: [] };
-  for (const Ln of ext) for (let a = -LIM; a < LIM; a += PITCH) {   // each block face between two intersections
-    const s0 = a + STREET / 2, s1 = a + PITCH - STREET / 2;
-    for (const side of [-1, 1]) for (const ax of [0, 1]) {
-      // position helper: u along the street, offset o from its centre line; ax 0 = street along z at x = Ln
-      const P2 = (u, o) => ax === 0 ? [Ln + side * o, u] : [u, Ln + side * o];
-      const face = ax === 0 ? (side > 0 ? Math.PI : 0) : (side > 0 ? Math.PI / 2 : -Math.PI / 2);   // local +x toward the road
-      const t = side < 0 ? s0 + 8 : s1 - 8;
-      if (!LOW || side > 0) { const [x, z] = P2(t, SW); L.lamp.push(item(x, z, face)); }
-      for (let u = s0 + 4; u < s1 - 2; u += 7) {
-        if (Math.abs(u - t) < 3) continue;
-        const dd = Math.hypot(Ln, u) / 170;
-        if (rnd() < 0.2 + 0.5 * Math.min(1, dd * dd)) { const [x, z] = P2(u, ROAD + 0.95); const g = 0.75 + rnd() * 0.4; L.tree.push(item(x, z, rnd() * 6.28, 0.8 + rnd() * 0.4, new THREE.Color(g * 0.9, g, g * 0.85))); }
-      }
-      { const [x, z] = P2(s0 + 2.2, ROAD + 0.75); L.can.push(item(x, z, 0)); }
-      if (rnd() < 0.55) { const [x, z] = P2(s1 - 3.5, ROAD + 0.7); L.hyd.push(item(x, z, rnd() * 6.28)); }
-      if (rnd() < 0.25) { const [x, z] = P2(s0 + 4.2, ROAD + 1.0); L.mail.push(item(x, z, face + Math.PI / 2)); }
-      if (rnd() < 0.3) { const [x, z] = P2(s1 - 6.0, ROAD + 1.0); L.news.push(item(x, z, face - Math.PI / 2)); }
-      const busStop = ((Math.round((Ln + HALF) / PITCH) * 7 + Math.round((a + HALF) / PITCH) * 3 + side + ax * 5) % 9) === 0;
-      if (busStop) { const [x, z] = P2((s0 + s1) / 2, ROAD + 1.6); L.shelter.push(item(x, z, face - Math.PI / 2)); }
-      else if (rnd() < 0.12) { const [x, z] = P2((s0 + s1) / 2 + 3, ROAD + 1.9); L.bench.push(item(x, z, face - Math.PI / 2)); }
-      if (Math.abs(Ln) < 120 && Math.abs(a) < 120 && rnd() < 0.05) { const [x, z] = P2(s1 - 9, ROAD + 1.35); L.sub.push(item(x, z, face + Math.PI / 2)); }
-    }
-  }
-  // signals at every intersection of the playable grid + their lenses (car heads: 3 per head, pedestrian head: 1)
-  const lensGeo = new THREE.BoxGeometry(0.2, 0.2, 0.03);
-  const poles = [[1, -1, Math.PI, 0], [-1, 1, 0, 0], [-1, -1, -Math.PI / 2, 1], [1, 1, Math.PI / 2, 1]];   // corner sx, sz, arm yaw, axis served
-  lines.forEach((X, ix) => lines.forEach((Z, iz) => {
-    for (const [sx, sz, ry, axis] of poles) {
-      if (LOW && axis === 1 && sx > 0) continue;
-      const x = X + sx * SW, z = Z + sz * SW; L.sig.push(item(x, z, ry));
-      const q = new THREE.Quaternion().setFromAxisAngle(UP, ry), base = new V3(x, CURB_H, z);
-      for (const hx of [2.4, 4.6]) [6.33, 6.0, 5.67].forEach((y, k) => {
-        const p = new V3(hx, y, 0.16).applyQuaternion(q).add(base);
-        L.lens.push({ x: p.x, z: p.z, c: new THREE.Color(), kind: k, ix, iz, axis, m: new THREE.Matrix4().compose(p, q, new V3(1, 1, 1)) });
-      });
-      const pp = new V3(0.43, 2.9, 0).applyQuaternion(q).add(base), pq = q.clone().multiply(new THREE.Quaternion().setFromAxisAngle(UP, Math.PI / 2));
-      L.lens.push({ x: pp.x, z: pp.z, c: new THREE.Color(), kind: 3, ix, iz, axis, m: new THREE.Matrix4().compose(pp, pq, new V3(1.2, 1.2, 1)) });
-    }
-  }));
-  sets.push(new CullSet(lampGeo, propMat, L.lamp, { shadow: true }), new CullSet(sigGeo, propMat, L.sig, { shadow: true }),
-    new CullSet(canGeo, propMat, L.can, { radius: 0.6 }), new CullSet(hydGeo, propMat, L.hyd, { radius: 0.6 }), new CullSet(mailGeo, propMat, L.mail, { radius: 0.6 }),
-    new CullSet(newsGeo, propMat, L.news, { radius: 0.6 }), new CullSet(benchGeo, propMat, L.bench, { radius: 0.6 }), new CullSet(shelterGeo, propMat, L.shelter, { shadow: true }),
-    new CullSet(subGeo, propMat, L.sub, { radius: 0.7 }));
-  if (!LOW) sets.push(new CullSet(treeGeo, propMat, L.tree, { shadow: true, color: true, radius: 0.7 }));
-  lensSet = new CullSet(lensGeo, lensMat, L.lens, { color: true, radius: 0.9 });
-  Object.assign(SHOW.geo, { lamp: lampGeo, sig: sigGeo, tree: treeGeo, can: canGeo, hyd: hydGeo, mail: mailGeo, news: newsGeo, bench: benchGeo, shelter: shelterGeo, sub: subGeo });
-  sets.push(lensSet);
-}
-const LENS_ON = [new THREE.Color(4, 0.25, 0.12), new THREE.Color(4, 2.4, 0.1), new THREE.Color(0.2, 4, 1.4)];
-const LENS_OFF = new THREE.Color(0.05, 0.05, 0.045), WALK_C = new THREE.Color(3, 3, 2.8), DONT_C = new THREE.Color(4, 1.3, 0.1);
-function updateLenses() {
-  const m = lensSet.mesh; if (!m.instanceColor) return;
-  const blink = Math.floor(worldT * 2) % 2 === 0;
-  lensSet.vis.forEach((it, i) => {
-    let c;
-    if (it.kind === 3) { const w = walkState(it.ix, it.iz, it.axis, worldT); c = w === 0 ? WALK_C : (w === 1 && !blink) ? LENS_OFF : DONT_C; }
-    else { const s = sigState(it.ix, it.iz, it.axis, worldT); c = s === it.kind ? LENS_ON[it.kind] : LENS_OFF; }
-    m.setColorAt(i, c);
-  });
-  m.instanceColor.needsUpdate = true;
-}
-let propX = 1e9, propZ = 1e9;
-function updateStreetSets(px, pz) {
-  if ((px - propX) ** 2 + (pz - propZ) ** 2 < 64) return;
-  propX = px; propZ = pz;
-  for (const s of sets) s.update(px, pz, Q.propR);
-}
-
-// ---------------------------------------------------------------- traffic (js/vehicles.js: baked car models, traffic AI, parked cars, police)
-let lastFightT = -99; const lastFight = new V3();
-const VS = new Vehicles({ scene, Q, quality: QUALITY, low: LOW, manager: LM, maxAniso, buildingMats, camera, city: { N, PITCH, HALF, ROAD, CURB_H }, sigState,
-  worldT: () => worldT, player: () => P, enemies: () => enemies, peds: () => peds, sfx: () => Sfx, burst: (p, n, h, s) => burst(p, n, h, s),
-  showcase: new URLSearchParams(location.search).get('showcase') === 'cars' ? 'cars' : null, label: (t, x, y, z) => labelSprite(t, x, y, z) });
-const cars = VS.cars;
-let vsWarned = false;
-function updateCars(dt) { try { VS.update(dt); } catch (e) { if (!vsWarned) { vsWarned = true; console.warn('vehicles update failed (traffic paused, game continues):', e); } } }
-
-// ---------------------------------------------------------------- pedestrians
-// Low-poly people with a procedural walk cycle done in the vertex shader (attribute `limb` + per-instance phase /
-// stride / panic). They walk around blocks on the sidewalks, wait for the WALK signal and cross on the crosswalks,
-// and run away with their hands up when a fight starts nearby.
-function ppart(geo, hex, x, y, z, limb, paint) {
-  const g = part(geo, hex, x, y, z), n = g.attributes.position.count;
-  g.setAttribute('limb', new THREE.BufferAttribute(new Float32Array(n).fill(limb), 1));
-  g.setAttribute('paint', new THREE.BufferAttribute(new Float32Array(n).fill(paint), 1));
-  return g;
-}
-const pedGeo = mergeGeometries([
-  ppart(Box(0.15, 0.8, 0.17), 0xffffff, -0.1, 0.48, 0, 1, 2), ppart(Box(0.15, 0.8, 0.17), 0xffffff, 0.1, 0.48, 0, 2, 2),
-  ppart(Box(0.16, 0.09, 0.27), 0x1a1a1a, -0.1, 0.05, 0.04, 1, 0), ppart(Box(0.16, 0.09, 0.27), 0x1a1a1a, 0.1, 0.05, 0.04, 2, 0),
-  ppart(Box(0.4, 0.6, 0.23), 0xffffff, 0, 1.18, 0, 0, 1), ppart(Box(0.13, 0.1, 0.13), 0xffffff, 0, 1.52, 0, 0, 3),
-  ppart(Sph(0.12, 1), 0xffffff, 0, 1.64, 0.01, 0, 3), ppart(Sph(0.125, 1).scale(1, 0.6, 1), 0x2a1d14, 0, 1.71, -0.01, 0, 4),
-  ppart(Box(0.11, 0.58, 0.12), 0xffffff, -0.27, 1.16, 0, 3, 1), ppart(Box(0.11, 0.58, 0.12), 0xffffff, 0.27, 1.16, 0, 4, 1),
-  ppart(Box(0.09, 0.1, 0.1), 0xffffff, -0.27, 0.82, 0, 3, 3), ppart(Box(0.09, 0.1, 0.1), 0xffffff, 0.27, 0.82, 0, 4, 3)]);
-const walkAttr = new THREE.InstancedBufferAttribute(new Float32Array(Q.peds * 3), 3);
-pedGeo.setAttribute('aWalk', walkAttr);
-const pedMat = new THREE.MeshLambertMaterial({ vertexColors: true });
-pedMat.onBeforeCompile = sh => {
-  sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float limb; attribute float paint; attribute vec3 aWalk;')
-    .replace('#include <begin_vertex>', `vec3 transformed = vec3(position);
-      if (limb > 0.5) {
-        float sgn = (limb < 1.5 || limb > 3.5) ? 1.0 : -1.0;
-        float piv = limb < 2.5 ? 0.88 : 1.45;
-        float ang = sin(aWalk.x) * aWalk.y * 0.6 * sgn;
-        if (limb > 2.5) ang = mix(ang * 0.8, -2.8, aWalk.z);
-        float c = cos(ang), s = sin(ang); float yy = transformed.y - piv, zz = transformed.z;
-        transformed.y = piv + yy * c - zz * s; transformed.z = yy * s + zz * c;
-      }
-      transformed.y += abs(cos(aWalk.x)) * 0.035 * aWalk.y;`)
-    .replace('#include <color_vertex>', `vColor = vec4(color, 1.0);
-      #ifdef USE_INSTANCING_COLOR
-        vec3 ic = instanceColor.rgb;
-        if (paint > 0.5 && paint < 1.5) vColor.rgb *= ic;
-        else if (paint > 1.5 && paint < 2.5) vColor.rgb *= mix(vec3(0.05, 0.06, 0.1), vec3(0.32, 0.28, 0.22), fract(ic.r * 13.7));
-        else if (paint > 2.5 && paint < 3.5) vColor.rgb *= mix(vec3(0.24, 0.14, 0.09), vec3(0.85, 0.64, 0.5), fract(ic.g * 7.3));
-        else if (paint > 3.5) vColor.rgb *= mix(0.4, 1.6, fract(ic.b * 5.1));
-      #endif`);
+// ---------------------------------------------------------------- review viewpoints
+const colCenter = x => { const i = colAt(x); return i < 0 ? x : (xsLines[i][1] + xsLines[i + 1][0]) / 2; }; // street east of that column
+const BLVD_X = colCenter(380), AVE_X = colCenter(-380);
+const VIEWS = {
+  top:     { p: [10, 2300, 50], yaw: 0, pitch: -Math.PI / 2 },
+  aerial:  { p: [-150, 1350, 2350], t: [150, 0, -250] },
+  fall:    { p: [430, 1000, 330], t: [520, 0, -330] },
+  canyon:  { p: [BLVD_X, 110, 520], t: [BLVD_X, 70, -900] },
+  street:  { p: [BLVD_X - 8, 1.7, 380], t: [BLVD_X - 8, 40, -600] },
+  park:    { p: [BIG_PARK[2] + 30, 190, (BIG_PARK[1] + BIG_PARK[3]) / 2 + 120], t: [BIG_PARK[0], 0, (BIG_PARK[1] + BIG_PARK[3]) / 2] },
+  rooftop: { p: [AVE_X, 75, 420], t: [520, 150, -560] },
 };
-const pedMesh = new THREE.InstancedMesh(pedGeo, pedMat, Q.peds);
-pedMesh.frustumCulled = false; pedMesh.castShadow = Q.shadow > 0; scene.add(pedMesh);
-const SHIRTS = [0x2a3f6a, 0x8a1c1c, 0xd8d4c8, 0x1e1e1e, 0x3d6b45, 0xb07a2a, 0x6a6e74, 0x4a2a5a, 0xc9a77a, 0x1d4f6e];
-const peds = [];
-const PED_O = 6.3;   // sidewalk walking line, metres from the street centre line
-{
-  const rnd = mulberry32(777);
-  for (let i = 0; i < Q.peds; i++) {
-    peds.push({ x: 0, z: 0, yaw: 0, phase: rnd() * 6.28, speed: 1.15 + rnd() * 0.5, h: 0.92 + rnd() * 0.16, panic: 0, cross: false, wait: 0, alive: false,
-      stand: rnd() < 0.13, pause: 0, idleClip: ['Idle', 'Phone', 'Talk', 'Phone', 'FoldArms', 'Idle'][i % 6] });
-    pedMesh.setColorAt(i, new THREE.Color(SHIRTS[Math.floor(rnd() * SHIRTS.length)]).offsetHSL(0, 0, rnd() * 0.1 - 0.05));
-  }
+const VIEW_NAMES = Object.keys(VIEWS);
+let yaw = 0, pitch = 0, viewIdx = 0;
+function setView(name) {
+  const v = VIEWS[name]; if (!v) return; viewIdx = VIEW_NAMES.indexOf(name);
+  if (v.t) { const dx = v.t[0] - v.p[0], dy = v.t[1] - v.p[1], dz = v.t[2] - v.p[2]; yaw = Math.atan2(-dx, -dz); pitch = Math.atan2(dy, Math.hypot(dx, dz)); }
+  else { yaw = v.yaw; pitch = v.pitch; }
+  if (renderer.xr.isPresenting) { rig.position.set(v.p[0], Math.max(0, v.p[1] - 1.6), v.p[2]); rig.rotation.y = yaw; }
+  else { rig.position.set(...v.p); rig.rotation.y = 0; }
+  currentView = name;
 }
-// corners of block (bi, bj): k = 0 (-x,-z), 1 (+x,-z), 2 (+x,+z), 3 (-x,+z)
-function cornerPos(bi, bj, k, o = PED_O) {
-  const x0 = -HALF + bi * PITCH, z0 = -HALF + bj * PITCH;
-  return [k === 0 || k === 3 ? x0 + o : x0 + PITCH - o, k < 2 ? z0 + o : z0 + PITCH - o];
-}
-function spawnPed(p, near) {
-  const cx = clamp(Math.floor((P.p.x + HALF) / PITCH), 0, N - 1), cz = clamp(Math.floor((P.p.z + HALF) / PITCH), 0, N - 1);
-  const r = near ? 2 : N;
-  p.bi = clamp(cx + Math.floor(rand(-r, r + 1)), 0, N - 1); p.bj = clamp(cz + Math.floor(rand(-r, r + 1)), 0, N - 1);
-  p.k = Math.floor(Math.random() * 4); p.cw = Math.random() < 0.5 ? 1 : -1;
-  const a = cornerPos(p.bi, p.bj, p.k), b = cornerPos(p.bi, p.bj, (p.k + p.cw + 4) % 4), t = Math.random();
-  p.x = a[0] + (b[0] - a[0]) * t; p.z = a[1] + (b[1] - a[1]) * t;
-  p.tk = (p.k + p.cw + 4) % 4; p.tx = b[0]; p.tz = b[1]; p.cross = false; p.wait = 0; p.alive = true;
-  p.lane = (p.cw > 0 ? -0.3 : 0.3);
-  if (p.stand) {   // people standing around (phone, waiting, chatting): off the walking line, toward the shop fronts
-    const cxB = -HALF + (p.bi + 0.5) * PITCH, czB = -HALF + (p.bj + 0.5) * PITCH;
-    if (Math.abs(b[0] - a[0]) > Math.abs(b[1] - a[1])) { const s = Math.sign(czB - p.z); p.z += s * 1.3; p.yaw = s > 0 ? Math.PI : 0; }
-    else { const s = Math.sign(cxB - p.x); p.x += s * 1.3; p.yaw = s > 0 ? -Math.PI / 2 : Math.PI / 2; }
-    p.yaw += (Math.random() - 0.5) * 0.8;
-  }
-}
-let pedsInit = false;
-const _pm = new THREE.Matrix4(), _pq = new THREE.Quaternion(), _ps = new V3(), _pp = new V3();
-function pedNext(p) {
-  // arrived at corner p.tk of block (bi, bj): continue around, or cross to the neighbouring block
-  p.k = p.tk; p.cross = false;
-  const k = p.k, nb = [];
-  // crossing options from this corner: across the street in x (dir sx) or in z (dir sz)
-  const sx = (k === 1 || k === 2) ? 1 : -1, sz = (k >= 2) ? 1 : -1;
-  if (p.bi + sx >= 0 && p.bi + sx < N) nb.push({ bi: p.bi + sx, bj: p.bj, k: [1, 0, 3, 2][k], axis: 0 });   // crosses a N/S road
-  if (p.bj + sz >= 0 && p.bj + sz < N) nb.push({ bi: p.bi, bj: p.bj + sz, k: [3, 2, 1, 0][k], axis: 1 });   // crosses an E/W road
-  if (nb.length && Math.random() < 0.45) {
-    const c = nb[Math.floor(Math.random() * nb.length)];
-    p.pending = c; p.wait = 0.01;   // wait at the kerb for the WALK signal
-    const t = cornerPos(c.bi, c.bj, c.k); p.tx = t[0]; p.tz = t[1];
-    const ix = c.axis === 0 ? (sx > 0 ? p.bi + 1 : p.bi) : (k === 0 || k === 3 ? p.bi : p.bi + 1);
-    const iz = c.axis === 1 ? (sz > 0 ? p.bj + 1 : p.bj) : (k < 2 ? p.bj : p.bj + 1);
-    p.ix = ix; p.iz = iz;
-    return;
-  }
-  if (Math.random() < 0.2) p.cw = -p.cw;
-  p.tk = (k + p.cw + 4) % 4; const t = cornerPos(p.bi, p.bj, p.tk); p.tx = t[0]; p.tz = t[1];
-}
-function updatePeds(dt) {
-  if (SHOWCASE) return;
-  if (!pedsInit) { for (const p of peds) spawnPed(p, false); pedsInit = true; }
-  const fight = gameTime - lastFightT < 4;
-  for (let i = 0; i < peds.length; i++) {
-    const p = peds[i];
-    if (Math.hypot(p.x - P.p.x, p.z - P.p.z) > 120) spawnPed(p, true);
-    let spd = p.speed, moving = !p.stand;
-    if (p.pause > 0) { p.pause -= dt; moving = false; }
-    else if (moving && !p.cross && p.wait <= 0 && Math.random() < dt * 0.012) p.pause = 4 + Math.random() * 7;   // stops to check the phone
-    const near = fight && Math.hypot(p.x - lastFight.x, p.z - lastFight.z) < 24;
-    p.panic += ((near ? 1 : 0) - p.panic) * Math.min(1, dt * 4);
-    if (p.wait > 0) {
-      const w = walkState(p.ix, p.iz, p.pending.axis, worldT);
-      if (w === 0) { p.wait = 0; p.cross = true; p.bi = p.pending.bi; p.bj = p.pending.bj; p.tk = p.pending.k; p.pending = null; }
-      else { moving = false; p.wait += dt; }
-    }
-    let dx = p.tx - p.x, dz = p.tz - p.z, d = Math.hypot(dx, dz);
-    if (near && moving) {   // flee along the sidewalk, away from the fight
-      spd = 4.2;
-      if ((lastFight.x - p.x) * dx + (lastFight.z - p.z) * dz > 0 && !p.cross) { p.cw = -p.cw; p.tk = (p.tk + 2 * p.cw + 8) % 4; const t = cornerPos(p.bi, p.bj, (p.k + p.cw + 4) % 4); p.tk = (p.k + p.cw + 4) % 4; p.tx = t[0]; p.tz = t[1]; dx = p.tx - p.x; dz = p.tz - p.z; d = Math.hypot(dx, dz); }
-    } else if (near && !moving) { moving = true; p.wait = 0; p.pause = 0; p.stand = false; p.pending = null; p.tk = (p.k + p.cw + 4) % 4; const t = cornerPos(p.bi, p.bj, p.tk); p.tx = t[0]; p.tz = t[1]; dx = p.tx - p.x; dz = p.tz - p.z; d = Math.hypot(dx, dz); }
-    if (moving) {
-      if (d < 0.3) pedNext(p);
-      else { const st = Math.min(d, spd * dt); p.x += dx / d * st; p.z += dz / d * st; p.yaw = Math.atan2(dx, dz); p.phase += st * 4.4; }
-    }
-    // in the road (crossing) the feet are at street level, on the sidewalk on top of the curb
-    const l = ((p.x + HALF) % PITCH + PITCH) % PITCH, m = ((p.z + HALF) % PITCH + PITCH) % PITCH;
-    const inRoad = Math.min(l, PITCH - l) < ROAD || Math.min(m, PITCH - m) < ROAD;
-    walkAttr.setXYZ(i, p.phase, moving ? Math.min(1.2, spd / 1.4) : 0, p.panic);
-    p.y = inRoad ? 0 : CURB_H; p.moveSpd = moving ? spd : 0;
-    _pm.compose(_pp.set(p.x, p.y, p.z), _pq.setFromAxisAngle(UP, p.yaw), _ps.set(p.h, p.h, p.h));
-    pedMesh.setMatrixAt(i, _pm);
-  }
-  if (crowd) syncPeople();
-  walkAttr.needsUpdate = true; pedMesh.instanceMatrix.needsUpdate = true;
-}
+let currentView = 'aerial';
 
-// ---------------------------------------------------------------- people (js/people: Quaternius CC0 bodies + clothes)
-// The nearest pedestrians (up to PEOPLE_Q.near within PEOPLE_Q.r metres) are drawn as real animated people
-// (instanced, baked-animation skinning, LOD0 / LOD1); the rest stay the cheap shader figures above (animation LOD 2).
-const PEOPLE_Q = { low: { near: 36, r: 45, variants: 8, lod: 6 }, med: { near: 60, r: 60, variants: 14, lod: 8 }, high: { near: 80, r: 75, variants: 20, lod: 9 } }[QUALITY];
-let crowd = null, peopleReady = false;
-const _camW = new V3(), _near = [];
-People.load('./assets/people/').then(() => {
-  const t0 = performance.now();
-  crowd = People.crowd(scene, { shadow: Q.shadow > 0, shadowLod1: QUALITY === 'high', lodDist: PEOPLE_Q.lod, maxPerVariant: 64 });
-  const rng = People.mulberry(4242), base = [];
-  for (let i = 0; i < PEOPLE_Q.variants; i++) base.push(People.randomPed(rng));
-  peds.forEach((p, i) => { p.person = crowd.add(People.recolor(base[i % base.length], People.mulberry(1000 + i))); p.person.visible = false; });
-  setupShowPeople();
-  window.__peopleBuildMs = performance.now() - t0;
-  // hooks for the other modules (missions / crimes): see DESIGN.md "Module map / hooks"
-  const G = (window.game = window.game || {});
-  G.people = { People, crowd, spawn: (spec) => crowd.add(spec), criminal: People.criminal, burglar: People.burglar, police: People.police, randomPed: People.randomPed,
-    makeCriminal, anim: (e) => Characters.anim(e) };
-  // enemies become real criminals / burglars with the fighter animation controller (js/people/characters.js)
-  Characters.init(scene, { shadow: Q.shadow > 0 });
-  const envT = setInterval(() => { if (envMap || LOW) { clearInterval(envT); if (envMap) People.setEnvMap(envMap, 0.55); } }, 500);
-  return Characters.prewarm().then(() => loadHands('./assets/people/')).then(swapHands);
-}).catch(e => console.error('people failed to load', e)).finally(() => { peopleReady = true; });
-function syncPeople() {
-  camera.getWorldPosition(_camW);
-  _near.length = 0;
-  for (let i = 0; i < peds.length; i++) {
-    const p = peds[i], d2 = (p.x - _camW.x) ** 2 + (p.z - _camW.z) ** 2;
-    p.person.visible = false;
-    if (p.alive && d2 < PEOPLE_Q.r * PEOPLE_Q.r) _near.push([d2, i]);
-  }
-  _near.sort((a, b) => a[0] - b[0]);
-  for (let k = 0; k < Math.min(_near.length, PEOPLE_Q.near); k++) {
-    const i = _near[k][1], p = peds[i], o = p.person;
-    o.visible = true; o.pos.set(p.x, p.y, p.z); o.yaw = p.yaw; o.speed = p.moveSpd;
-    o.setBase(p.moveSpd > 0 ? 'loco' : p.wait > 0 ? 'Idle' : p.idleClip);
-    _pm.makeScale(0, 0, 0); pedMesh.setMatrixAt(i, _pm);
-  }
-}
-function swapHands() {
-  for (const h of hands) {
-    const old = h.mesh, nm = makeSuitHand(h.side > 0 ? 1 : -1);
-    nm.scale.copy(old.scale); nm.visible = old.visible; nm.position.copy(old.position); nm.quaternion.copy(old.quaternion);
-    scene.add(nm); scene.remove(old); h.mesh = nm;
-  }
-}
-const showPeople = [];
-function setupShowPeople() {
-  if (SHOWCASE !== 'people') return;
-  const rng = People.mulberry(7);
-  // criminals / burglar / police on the near sidewalk, a row of pedestrians behind them
-  const cast = [People.criminal(0, rng), People.criminal(1, rng), People.criminal(2, rng), People.burglar(rng), People.police(0, rng), People.police(2, rng)];
-  cast.forEach((s, i) => { const o = crowd.add(s); o.pos.set(16.4 + i * 1.05, 0, -1.2); o.yaw = 0; o.base = 'Idle'; o.baseT = i * 0.6; showPeople.push(o); });
-  for (let i = 0; i < 12; i++) { const o = crowd.add(People.randomPed(rng)); o.pos.set(13.2 + i * 1.0, 0, -3.4); o.yaw = 0; o.speed = o.spd = i % 3 === 0 ? 0 : 1.35; o.phase = (i * 0.37) % 1; if (i % 3 === 0) o.base = ['Phone', 'Idle', 'Talk', 'FoldArms'][(i / 3) % 4]; showPeople.push(o); }
-}
-let lensT = 0;
-function streetUpdate(dt, px, pz) {
-  worldT += dt;
-  updateStreetSets(px, pz);
-  lensT -= dt; if (lensT <= 0) { lensT = 0.2; updateLenses(); }
-  updateCars(dt); updatePeds(dt);
-  if (SHOWCASE) showcaseUpdate(dt);
-  if (crowd) crowd.update(dt, camera);
-}
-
-// ---------------------------------------------------------------- showcase scenes (?showcase=props | cars | people)
-// Lays the street objects / vehicle types / pedestrians out in the street at x 8..36, z 0 with floating labels,
-// for close-up review screenshots. Regular traffic and pedestrians are hidden while a showcase is active.
-const SHOWCASE = new URLSearchParams(location.search).get('showcase');
-function labelSprite(text, x, y, z) {
-  const cv = document.createElement('canvas'); cv.width = 512; cv.height = 96;
-  const g = cv.getContext('2d'); g.fillStyle = 'rgba(0,0,0,0.55)'; g.fillRect(0, 0, 512, 96);
-  g.font = '600 46px system-ui, Arial'; g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(text, 256, 50);
-  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace;
-  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, fog: false, toneMapped: false, depthTest: false }));
-  sp.scale.set(2.2, 0.41, 1); sp.position.set(x, y, z); sp.renderOrder = 998; scene.add(sp); return sp;
-}
-const showCars = [], showPeds = [];
-if (SHOWCASE === 'props') {
-  const G = SHOW.geo, rows = [
-    ['Traffic signal', G.sig, 0, 7.6], ['Street lamp', G.lamp, 0, 8.3], ['Trash can', G.can, 0, 1.4], ['Fire hydrant', G.hyd, 0, 1.3],
-    ['Mailbox', G.mail, 0, 1.8], ['Newspaper boxes', G.news, 0, 1.6], ['Bench', G.bench, 0, 1.4], ['Bus shelter', G.shelter, 0, 3.1],
-    ['Subway entrance', G.sub, 0, 2.3], ['Tree in pit', G.tree, 0, 6.3]];
-  const gap = [3.2, 3.2, 1.6, 1.6, 1.7, 2.4, 2.4, 4.2, 4.2, 3.4];
-  let x = 6.5;
-  rows.forEach(([name, geo, ry, ly], i) => {
-    const m = new THREE.Mesh(geo, propMat); m.position.set(x, 0, -1.5); m.rotation.y = ry;   // fronts face +z (sun side, camera)
-    m.castShadow = m.receiveShadow = Q.shadow > 0; scene.add(m);
-    labelSprite(name, x, ly, -1.5);
-    x += gap[i];
-  });
-  // signal + walk lenses lit on the showcase pole (red car lights, white WALK man)
-  for (const [hx, k] of [[2.4, 0], [4.6, 0]]) {
-    const l = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.2, 0.03), new THREE.MeshBasicMaterial({ color: LENS_ON[k], toneMapped: false }));
-    l.position.set(6.5 + hx, 6.33, -1.5 + 0.16); scene.add(l);
-  }
-  const wl = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.24, 0.03), new THREE.MeshBasicMaterial({ color: WALK_C, toneMapped: false }));
-  wl.position.set(6.5 + 0.43, 2.9, -1.5); wl.rotation.y = Math.PI / 2; scene.add(wl);
-  
-}
-if (SHOWCASE === 'people') {
-  // five walking across the crosswalk of the intersection at (0, 0), three waiting at the corner
-  for (let i = 0; i < 5; i++) showPeds.push({ x: -3.2 + i * 1.5, z: 5.6 + (i % 2) * 0.9, yaw: i % 2 ? Math.PI / 2 : -Math.PI / 2, walk: 1, phase: i * 1.3 });
-  for (let i = 0; i < 3; i++) showPeds.push({ x: 5.8 + i * 0.7, z: 6.4 + (i % 2) * 0.6, yaw: -Math.PI / 2 + 0.3 * i, walk: 0, phase: 0 });
-}
-function showcaseUpdate(dt) {   // SHOWCASE === 'cars' is drawn by js/vehicles.js
-  pedMesh.count = SHOWCASE === 'people' && !crowd ? showPeds.length : 0;
-  if (SHOWCASE === 'people' && !crowd) {
-    showPeds.forEach((p, i) => {
-      p.phase += dt * 5.5 * p.walk;
-      walkAttr.setXYZ(i, p.phase, p.walk, 0);
-      const inRoad = Math.abs(p.x) < ROAD;
-      _pm.compose(_pp.set(p.x, inRoad ? 0 : CURB_H, p.z), _pq.setFromAxisAngle(UP, p.yaw), _ps.set(1, 1, 1)); pedMesh.setMatrixAt(i, _pm);
-    });
-    walkAttr.needsUpdate = true; pedMesh.instanceMatrix.needsUpdate = true;
-  }
-}
-
-// ---------------------------------------------------------------- city queries
-const contacts = []; for (let i = 0; i < 8; i++) contacts.push({ n: new V3(), b: -1 });
-let nContacts = 0;
-// push sphere (center c, radius r) out of buildings and the ground; records contact normals
-function resolveSphere(c, r) {
-  nContacts = 0;
-  const cand = queryCell(c.x, c.z);
-  for (let k = 0; k < cand.length; k++) {
-    const i = cand[k];
-    const qx = clamp(c.x, bMinX[i], bMaxX[i]), qy = clamp(c.y, bMinY[i], bH[i]), qz = clamp(c.z, bMinZ[i], bMaxZ[i]);
-    const dx = c.x - qx, dy = c.y - qy, dz = c.z - qz, d2 = dx * dx + dy * dy + dz * dz;
-    if (d2 >= r * r) continue;
-    const ct = contacts[Math.min(nContacts, 7)];
-    if (d2 > 1e-8) {
-      const d = Math.sqrt(d2); ct.n.set(dx / d, dy / d, dz / d); c.addScaledVector(ct.n, r - d);
-    } else { // center inside: shortest way out
-      const pens = [c.x - bMinX[i], bMaxX[i] - c.x, c.z - bMinZ[i], bMaxZ[i] - c.z, bH[i] - c.y];
-      let m = 0; for (let j = 1; j < 5; j++) if (pens[j] < pens[m]) m = j;
-      const nn = [[-1, 0, 0], [1, 0, 0], [0, 0, -1], [0, 0, 1], [0, 1, 0]][m];
-      ct.n.set(nn[0], nn[1], nn[2]); c.addScaledVector(ct.n, pens[m] + r);
-    }
-    ct.b = i; nContacts = Math.min(nContacts + 1, 8);
-  }
-  if (c.y < r) { const ct = contacts[Math.min(nContacts, 7)]; ct.n.set(0, 1, 0); ct.b = -1; c.y = r; nContacts = Math.min(nContacts + 1, 8); }
-}
-function groundHeightAt(x, z, y) {
-  let h = 0; const cand = queryCell(x, z);
-  for (const i of cand) if (x >= bMinX[i] && x <= bMaxX[i] && z >= bMinZ[i] && z <= bMaxZ[i] && bH[i] <= y + 0.6 && bH[i] > h) h = bH[i];
-  return h;
-}
-function insideBuilding(p) {
-  for (const i of queryCell(p.x, p.z)) if (p.x > bMinX[i] && p.x < bMaxX[i] && p.z > bMinZ[i] && p.z < bMaxZ[i] && p.y < bH[i] && p.y > bMinY[i]) return true;
-  return false;
-}
-let nearB = [];
-function refreshNearB() {
-  nearB = []; const R = T.webRange + 25;
-  for (let i = 0; i < nB; i++) {
-    const cx = clamp(player.p.x, bMinX[i], bMaxX[i]), cz = clamp(player.p.z, bMinZ[i], bMaxZ[i]);
-    if ((cx - player.p.x) ** 2 + (cz - player.p.z) ** 2 < R * R) nearB.push(i);
-  }
-}
-const rcN = new V3();
-function raycastCity(o, d, maxT) {
-  let best = maxT, hit = false, nax = 0, nsg = 0;
-  const ix = 1 / d.x, iy = 1 / d.y, iz = 1 / d.z;
-  for (let k = 0; k < nearB.length; k++) {
-    const i = nearB[k];
-    let t1 = (bMinX[i] - o.x) * ix, t2 = (bMaxX[i] - o.x) * ix;
-    let tmin = Math.min(t1, t2), tmax = Math.max(t1, t2), ax = 0, sg = d.x > 0 ? -1 : 1;
-    t1 = (bMinY[i] - o.y) * iy; t2 = (bH[i] - o.y) * iy;
-    let en = Math.min(t1, t2), ex = Math.max(t1, t2);
-    if (en > tmin) { tmin = en; ax = 1; sg = d.y > 0 ? -1 : 1; } if (ex < tmax) tmax = ex;
-    t1 = (bMinZ[i] - o.z) * iz; t2 = (bMaxZ[i] - o.z) * iz;
-    en = Math.min(t1, t2); ex = Math.max(t1, t2);
-    if (en > tmin) { tmin = en; ax = 2; sg = d.z > 0 ? -1 : 1; } if (ex < tmax) tmax = ex;
-    if (tmax < tmin || tmin <= 0 || tmin >= best) continue;
-    best = tmin; hit = true; nax = ax; nsg = sg;
-  }
-  if (!hit) return -1;
-  rcN.set(nax === 0 ? nsg : 0, nax === 1 ? nsg : 0, nax === 2 ? nsg : 0);
-  return best;
-}
-// web aim assist: direct ray, then rings of rays in a cone; prefers anchors above the player and walls over roofs
-const RINGS = [0, 5, 10, 15, 21, 27, 33];
-const _bu = new V3(), _bv = new V3(), _rd = new V3();
-function findAnchor(o, d, out) {
-  _bu.crossVectors(d, Math.abs(d.y) < 0.95 ? UP : XAX).normalize(); _bv.crossVectors(d, _bu);
-  let best = Infinity, found = false;
-  const pivotY = player.p.y + 1.2;
-  const spd = Math.hypot(player.v.x, player.v.z), vx = spd > 5 ? player.v.x / spd : 0, vz = spd > 5 ? player.v.z / spd : 0;
-  for (let ri = 0; ri < RINGS.length; ri++) {
-    const ring = RINGS[ri]; if (ring > T.aimCone) break;
-    const a = ring * DEG, n = ring === 0 ? 1 : 10, ca = Math.cos(a), sa = Math.sin(a);
-    for (let k = 0; k < n; k++) {
-      const phi = (k / n + ri * 0.05) * Math.PI * 2;
-      _rd.copy(d).multiplyScalar(ca).addScaledVector(_bu, sa * Math.cos(phi)).addScaledVector(_bv, sa * Math.sin(phi));
-      const t = raycastCity(o, _rd, T.webRange);
-      if (t < 2) continue;
-      const hy = o.y + _rd.y * t;
-      let score = ring;
-      if (hy - pivotY < 1.5) score += 18;
-      if (rcN.y > 0.5) score += 8;
-      if (spd > 5 && _rd.x * vx + _rd.z * vz < -0.1) score += 12; // keep momentum: avoid anchors behind you
-      score -= clamp((hy - pivotY) / 20, 0, 3); // slightly prefer high anchors (bigger arcs)
-      if (score < best) { best = score; out.point.copy(o).addScaledVector(_rd, t); out.normal.copy(rcN); found = true; }
-    }
-    const next = RINGS[ri + 1];
-    if (found && (next === undefined || best <= next)) break;
-  }
-  return found;
-}
-
-// ---------------------------------------------------------------- audio (WebAudio synth)
-const Sfx = {
-  ctx: null,
-  init() {
-    if (this.ctx) { this.ctx.resume(); return; }
-    const C = window.AudioContext || window.webkitAudioContext; if (!C) return;
-    const ctx = this.ctx = new C();
-    this.master = ctx.createGain(); this.master.gain.value = 0.55;
-    const comp = ctx.createDynamicsCompressor(); this.master.connect(comp); comp.connect(ctx.destination);
-    const len = ctx.sampleRate, buf = ctx.createBuffer(1, len, ctx.sampleRate), dd = buf.getChannelData(0);
-    for (let i = 0; i < len; i++) dd[i] = Math.random() * 2 - 1;
-    this.noise = buf;
-    const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true;
-    this.windF = ctx.createBiquadFilter(); this.windF.type = 'bandpass'; this.windF.frequency.value = 500; this.windF.Q.value = 0.6;
-    this.windG = ctx.createGain(); this.windG.gain.value = 0;
-    src.connect(this.windF); this.windF.connect(this.windG); this.windG.connect(this.master); src.start();
-  },
-  nz(dur, type, f0, f1, gain, q = 1, delay = 0) {
-    const c = this.ctx; if (!c) return; const t = c.currentTime + delay;
-    const s = c.createBufferSource(); s.buffer = this.noise;
-    const f = c.createBiquadFilter(); f.type = type; f.Q.value = q; f.frequency.setValueAtTime(f0, t); f.frequency.exponentialRampToValueAtTime(f1, t + dur);
-    const g = c.createGain(); g.gain.setValueAtTime(gain, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-    s.connect(f); f.connect(g); g.connect(this.master); s.start(t, Math.random() * 0.5); s.stop(t + dur + 0.05);
-  },
-  tone(type, f0, f1, dur, gain, delay = 0) {
-    const c = this.ctx; if (!c) return; const t = c.currentTime + delay;
-    const o = c.createOscillator(); o.type = type; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(Math.max(f1, 20), t + dur);
-    const g = c.createGain(); g.gain.setValueAtTime(gain, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-    o.connect(g); g.connect(this.master); o.start(t); o.stop(t + dur + 0.05);
-  },
-  thwip() { this.nz(0.13, 'bandpass', 5000, 900, 0.45, 2.5); this.tone('triangle', 1500, 400, 0.08, 0.06); },
-  punch(heavy) {
-    this.tone('sine', heavy ? 160 : 230, 40, heavy ? 0.28 : 0.13, heavy ? 0.9 : 0.6);
-    this.nz(heavy ? 0.2 : 0.08, 'lowpass', heavy ? 3000 : 5000, 250, heavy ? 0.8 : 0.5);
-    if (heavy) this.tone('square', 95, 30, 0.22, 0.12);
-  },
-  slam() { this.tone('sine', 100, 22, 0.7, 1.0); this.nz(0.8, 'lowpass', 1500, 60, 1.0); },
-  whoosh() { this.nz(0.3, 'bandpass', 300, 1800, 0.3, 1.2); },
-  zip() { this.nz(0.22, 'bandpass', 700, 5000, 0.35, 3); this.tone('sawtooth', 250, 900, 0.18, 0.04); },
-  hurt() { this.tone('square', 220, 70, 0.25, 0.2); this.nz(0.2, 'lowpass', 2000, 200, 0.4); },
-  sense() { this.tone('sine', 1650, 1650, 0.06, 0.12); this.tone('sine', 2200, 2200, 0.06, 0.1, 0.07); },
-  tier() { [523, 659, 784, 1047].forEach((f, i) => this.tone('square', f, f, 0.09, 0.07, i * 0.055)); },
-  land() { this.nz(0.22, 'lowpass', 900, 80, 0.5); },
-  ko() { this.tone('sawtooth', 600, 80, 0.4, 0.1); },
-  windLvl: 0,
-  wind(speed, dt) {
-    // smoothed in JS and written directly: scheduling automation every frame piles up events
-    if (!this.ctx) return; const g = clamp((speed - 6) / 40, 0, 1);
-    const nl = this.windLvl + (g - this.windLvl) * Math.min(1, dt * 8);
-    if (Math.abs(nl - this.windLvl) < 0.002) return;
-    this.windLvl = nl; this.windG.gain.value = nl * 0.45; this.windF.frequency.value = 300 + nl * 1600;
-  }
-};
-
-// ---------------------------------------------------------------- FX: particles, popups, shadows
-const PMAX = 600;
-const pPos = new Float32Array(PMAX * 3).fill(-9999), pCol = new Float32Array(PMAX * 3), pVel = new Float32Array(PMAX * 3);
-const pLife = new Float32Array(PMAX), pMax = new Float32Array(PMAX), pBase = new Float32Array(PMAX * 3), pGrav = new Float32Array(PMAX);
-const pGeo = new THREE.BufferGeometry();
-pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3).setUsage(THREE.DynamicDrawUsage));
-pGeo.setAttribute('color', new THREE.BufferAttribute(pCol, 3).setUsage(THREE.DynamicDrawUsage));
-const sparkTex = (() => {
-  const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d');
-  const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
-  gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.35, 'rgba(255,255,255,0.8)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
-  g.fillStyle = gr; g.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c);
-})();
-const particles = new THREE.Points(pGeo, new THREE.PointsMaterial({ size: 0.07, map: sparkTex, vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
-particles.frustumCulled = false; scene.add(particles);
-let pCursor = 0, pActive = false;
-const _pc = new THREE.Color();
-function burst(pos, n, hex, speed, life = 0.45, grav = 1, dirBias = null) {
-  _pc.setHex(hex);
-  for (let k = 0; k < n; k++) {
-    const i = pCursor; pCursor = (pCursor + 1) % PMAX;
-    pPos[i * 3] = pos.x; pPos[i * 3 + 1] = pos.y; pPos[i * 3 + 2] = pos.z;
-    _v5.set(rand(-1, 1), rand(-1, 1), rand(-1, 1)).normalize().multiplyScalar(speed * rand(0.3, 1));
-    if (dirBias) _v5.addScaledVector(dirBias, speed * 0.6);
-    pVel[i * 3] = _v5.x; pVel[i * 3 + 1] = _v5.y; pVel[i * 3 + 2] = _v5.z;
-    pLife[i] = pMax[i] = life * rand(0.6, 1.2); pGrav[i] = grav;
-    pBase[i * 3] = _pc.r; pBase[i * 3 + 1] = _pc.g; pBase[i * 3 + 2] = _pc.b;
-  }
-  pActive = true;
-}
-function ring(pos, n, hex, speed) {
-  _pc.setHex(hex);
-  for (let k = 0; k < n; k++) {
-    const i = pCursor; pCursor = (pCursor + 1) % PMAX; const a = k / n * Math.PI * 2;
-    pPos[i * 3] = pos.x; pPos[i * 3 + 1] = pos.y + 0.2; pPos[i * 3 + 2] = pos.z;
-    pVel[i * 3] = Math.cos(a) * speed; pVel[i * 3 + 1] = rand(0.5, 2); pVel[i * 3 + 2] = Math.sin(a) * speed;
-    pLife[i] = pMax[i] = 0.5; pGrav[i] = 0.2;
-    pBase[i * 3] = _pc.r; pBase[i * 3 + 1] = _pc.g; pBase[i * 3 + 2] = _pc.b;
-  }
-  pActive = true;
-}
-function updateParticles(dt) {
-  if (!pActive) return;
-  let any = false;
-  for (let i = 0; i < PMAX; i++) {
-    if (pLife[i] <= 0) continue;
-    pLife[i] -= dt;
-    if (pLife[i] <= 0) { pPos[i * 3 + 1] = -9999; pCol[i * 3] = pCol[i * 3 + 1] = pCol[i * 3 + 2] = 0; continue; }
-    any = true;
-    pVel[i * 3 + 1] -= 9.8 * pGrav[i] * dt;
-    const drag = 1 - 2.5 * dt;
-    pVel[i * 3] *= drag; pVel[i * 3 + 1] *= drag; pVel[i * 3 + 2] *= drag;
-    pPos[i * 3] += pVel[i * 3] * dt; pPos[i * 3 + 1] += pVel[i * 3 + 1] * dt; pPos[i * 3 + 2] += pVel[i * 3 + 2] * dt;
-    const f = pLife[i] / pMax[i];
-    pCol[i * 3] = pBase[i * 3] * f; pCol[i * 3 + 1] = pBase[i * 3 + 1] * f; pCol[i * 3 + 2] = pBase[i * 3 + 2] * f;
-  }
-  pGeo.attributes.position.needsUpdate = true; pGeo.attributes.color.needsUpdate = true;
-  pActive = any;
-}
-// floating text popups (sprites; work identically in VR and desktop)
-const popups = [];
-for (let i = 0; i < 8; i++) {
-  const cv = document.createElement('canvas'); cv.width = 512; cv.height = 128;
-  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
-  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true, fog: false }));
-  sp.renderOrder = 999; sp.visible = false; sp.scale.set(2, 0.5, 1); scene.add(sp);
-  popups.push({ sp, cv, tex, t: 0 });
-}
-let popCursor = 0;
-let popBudget = 3; // max canvas redraw + texture uploads per frame (avoids hitches on Quest during multi-hits)
-function popup(text, pos, color = '#ffcf3f', size = 1) {
-  if (popBudget <= 0) return; popBudget--;
-  for (const o of popups) o.sp.visible = false; // only one popup on screen at a time
-  const p = popups[popCursor]; popCursor = (popCursor + 1) % popups.length;
-  const g = p.cv.getContext('2d'); g.clearRect(0, 0, 512, 128);
-  g.font = 'italic 900 64px system-ui, Arial'; g.textAlign = 'center'; g.textBaseline = 'middle';
-  g.lineWidth = 10; g.strokeStyle = '#000'; g.strokeText(text, 256, 64); g.fillStyle = color; g.fillText(text, 256, 64);
-  p.tex.needsUpdate = true;
-  p.sp.position.copy(pos); p.sp.visible = true; p.t = 0; p.size = size;
-  const d = Math.max(2, pos.distanceTo(camWorld));
-  p.base = clamp(d * 0.07, 0.35, 2.2) * size;
-}
-function updatePopups(dt) {
-  for (const p of popups) {
-    if (!p.sp.visible) continue;
-    p.t += dt; p.sp.position.y += dt * 0.8;
-    const pop = p.t < 0.06 ? 0.7 + p.t / 0.06 * 0.3 : 1;
-    p.sp.scale.set(p.base * pop, p.base * pop * 0.25, 1);
-    p.sp.material.opacity = clamp(1.4 - p.t * 2.4, 0, 1);
-    if (p.t > 0.6) p.sp.visible = false;
-  }
-}
-const shadowMesh = new THREE.InstancedMesh(new THREE.CircleGeometry(0.5, 16).rotateX(-Math.PI / 2),
-  new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.35, depthWrite: false }), T.maxEnemies + 1);
-shadowMesh.frustumCulled = false; shadowMesh.renderOrder = 1; scene.add(shadowMesh);
-function setShadow(i, x, y, z, visible) {
-  if (!visible) { _m1.makeScale(0, 0, 0); shadowMesh.setMatrixAt(i, _m1); return; }
-  const gh = groundHeightAt(x, z, y), h = y - gh, s = clamp(1.3 - h * 0.04, 0.4, 1.3);
-  _m1.compose(_v1.set(x, gh + 0.04, z), _q1.identity(), _v2.set(s, 1, s)); shadowMesh.setMatrixAt(i, _m1);
-}
-
-// ---------------------------------------------------------------- damage / spider-sense screen-edge flash (camera-attached; no speed vignette)
-const edgeMat = new THREE.ShaderMaterial({
-  transparent: true, depthTest: false, depthWrite: false,
-  uniforms: { tint: { value: rawColor(0xff0000) }, tintAmt: { value: 0 } },
-  vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
-  fragmentShader: `uniform float tintAmt; uniform vec3 tint; varying vec2 vUv;
-    void main(){ float r = length(vUv-0.5)*2.; gl_FragColor = vec4(tint, clamp(smoothstep(0.45, 1.15, r)*tintAmt, 0., 1.)); }`
-});
-const edge = new THREE.Mesh(new THREE.PlaneGeometry(0.6, 0.6), edgeMat);
-edge.position.z = -0.15; edge.renderOrder = 1000; edge.frustumCulled = false; edge.visible = false; camera.add(edge);
-
-// ---------------------------------------------------------------- player
-const player = {
-  p: new V3(0, 0, 0), v: new V3(), grounded: true, onWall: false, wallN: new V3(), wallB: -1, wallLost: 0, roof: -1,
-  hp: 100, invuln: 0, lastHurt: -99, lastRelease: -99, zip: null, lunge: null, lungeCd: 0, slamming: false, slamPending: 0, slamCd: 0, fallSpeed: 0,
-};
-const P = player;
-const chest = new V3();
-const camWorld = new V3(), camFwd = new V3(0, 0, -1);
-function updateChest() { chest.set(P.p.x, P.p.y + 1.2, P.p.z); }
-
-// ---------------------------------------------------------------- hands (shared by VR + desktop)
-function makeFist(color) {
-  const g = new THREE.Group();
-  const red = new THREE.MeshLambertMaterial({ color }), blue = new THREE.MeshLambertMaterial({ color: 0x1b2a6b }), dark = new THREE.MeshLambertMaterial({ color: 0x2a0608 });
-  const add = (geo, mat, x, y, z, rx = 0, ry = 0, rz = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.rotation.set(rx, ry, rz); g.add(m); return m; };
-  add(new THREE.BoxGeometry(0.082, 0.07, 0.075), red, 0, 0, 0.005);                                   // back of the hand / palm
-  for (let i = 0; i < 4; i++) add(new THREE.BoxGeometry(0.019, 0.034, 0.04), red, -0.03 + i * 0.02, 0.006, -0.045, 0.25);   // curled fingers
-  for (let i = 0; i < 4; i++) add(new THREE.BoxGeometry(0.017, 0.012, 0.012), dark, -0.03 + i * 0.02, 0.026, -0.05);        // knuckle seams
-  add(new THREE.BoxGeometry(0.026, 0.024, 0.055), red, 0.046, -0.018, -0.01, 0, -0.35);               // thumb
-  add(new THREE.CylinderGeometry(0.036, 0.031, 0.05, 10), red, 0, -0.002, 0.065, Math.PI / 2);         // wrist
-  add(new THREE.CylinderGeometry(0.044, 0.037, 0.22, 10), blue, 0, -0.002, 0.2, Math.PI / 2);          // forearm (blue suit panel)
-  add(new THREE.BoxGeometry(0.03, 0.09, 0.2), red, 0, 0.022, 0.2);                                     // red stripe on top of the forearm
-  add(new THREE.BoxGeometry(0.032, 0.016, 0.045), new THREE.MeshLambertMaterial({ color: 0xc8c8c8 }), 0, -0.04, 0.07);   // web-shooter
-  scene.add(g); return g;
-}
-const webGeo = new THREE.CylinderGeometry(0.014, 0.014, 1, 5, 1, true); webGeo.rotateX(Math.PI / 2); webGeo.translate(0, 0, 0.5);
-const webMat = new THREE.MeshBasicMaterial({ color: 0xf4f4f4, fog: false });
-class Hand {
-  constructor(i) {
-    this.i = i; this.side = i ? 1 : -1;
-    this.pos = new V3(); this.local = new V3(); this.prevLocal = new V3(); this.vel = new V3(); this.velS = new V3();
-    this.aimO = new V3(); this.aimD = new V3(0, 0, -1); this.q = new THREE.Quaternion();
-    this.trigger = false; this.grip = false; this.face = false; this.click = false;
-    this.prev = { trigger: false, grip: false, face: false, click: false };
-    this.punchCd = 0; this.downT = -9; this.hitEnabled = true; this.anim = null; this.animT = 0; this.shotCd = 0;
-    this.web = { active: false, kind: '', anchor: new V3(), rest: 0, enemy: null, t: 0, miss: 0, missEnd: new V3() };
-    this.gamepad = null; this.tracked = false;
-    this.mesh = makeFist(i ? 0xc8161d : 0xc8161d);
-    this.webMesh = new THREE.Mesh(webGeo, webMat); this.webMesh.visible = false; this.webMesh.frustumCulled = false; scene.add(this.webMesh);
-    this.reticle = new THREE.Mesh(new THREE.RingGeometry(0.72, 0.86, 24), new THREE.MeshBasicMaterial({ color: i ? 0xff5050 : 0x50a0ff, depthTest: false, transparent: true, opacity: 0.4, fog: false }));
-    this.reticle.renderOrder = 998; this.reticle.visible = false; scene.add(this.reticle);
-    this.preview = { ok: false, enemy: null, point: new V3(), normal: new V3() };
-    this.lastPunchT = -9;
-    this.yankT = -9; this.yankS = 0; this.yankV = new V3(); this.yankN = new V3();   // yank-launch tracking
-  }
-  edge(k) { return this[k] && !this.prev[k]; }
-  released(k) { return !this[k] && this.prev[k]; }
-}
-const hands = [new Hand(0), new Hand(1)];
-
-// desktop scripted hand animations (camera space keyframes) - feed the SAME velocity-based combat code as VR
-const REST = [new V3(-0.2, -0.23, -0.46), new V3(0.2, -0.23, -0.46)];
-function animPunch(s) { return [[0, REST[s].x, REST[s].y, REST[s].z, 0], [0.04, REST[s].x, REST[s].y + 0.01, REST[s].z + 0.06, 0], [0.12, s ? 0.06 : -0.06, -0.1, -0.86, 1], [0.3, REST[s].x, REST[s].y, REST[s].z, 0]]; }
-function animUpper(s) { const x = s ? 1 : -1; return [[0, REST[s].x, REST[s].y, REST[s].z, 0], [0.07, 0.2 * x, -0.55, -0.42, 0], [0.16, 0.1 * x, 0.14, -0.62, 1], [0.34, REST[s].x, REST[s].y, REST[s].z, 0]]; }
-function animSlam(s) { const x = s ? 1 : -1; return [[0, REST[s].x, REST[s].y, REST[s].z, 0], [0.07, 0.2 * x, 0.14, -0.42, 0], [0.15, 0.18 * x, -0.62, -0.5, 1], [0.36, REST[s].x, REST[s].y, REST[s].z, 0]]; }
-// returns the hit flag of the active segment; writes position and the exact (analytic) segment velocity
-// (finite differences across a segment boundary at low frame rates would blur e.g. an uppercut into a jab)
-function evalAnim(k, t, out, vel) {
-  if (t >= k[k.length - 1][0]) { const l = k[k.length - 1]; out.set(l[1], l[2], l[3]); vel.set(0, 0, 0); return 0; }
-  for (let i = 1; i < k.length; i++) if (t < k[i][0]) {
-    const a = k[i - 1], b = k[i], d = b[0] - a[0], f = (t - a[0]) / d;
-    out.set(a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f, a[3] + (b[3] - a[3]) * f);
-    vel.set((b[1] - a[1]) / d, (b[2] - a[2]) / d, (b[3] - a[3]) / d); return b[4];
-  }
-  vel.set(0, 0, 0); return 0;
-}
-const _segVel = new V3();
-
-// ---------------------------------------------------------------- enemies
-const thugTorsoGeo = new THREE.CapsuleGeometry(0.27, 0.42, 3, 10); thugTorsoGeo.scale(1.15, 1, 0.72);
-const thugHoodGeo = new THREE.SphereGeometry(0.2, 12, 8);
-const thugHeadGeo = new THREE.SphereGeometry(0.15, 12, 8);
-const thugLegGeo = new THREE.CapsuleGeometry(0.1, 0.62, 3, 8);
-const thugShoeGeo = new THREE.BoxGeometry(0.15, 0.09, 0.27);
-const enemyArmGeo = new THREE.CapsuleGeometry(0.085, 0.5, 3, 8); enemyArmGeo.translate(0, -0.3, 0);
-const visorGeo = new THREE.BoxGeometry(0.29, 0.07, 0.08);
-const visorMat = new THREE.MeshBasicMaterial({ color: 0xff2a2a });
-const blobGeo = new THREE.IcosahedronGeometry(0.75, 1);
-const blobMat = new THREE.MeshLambertMaterial({ color: 0xf0f0f0, transparent: true, opacity: 0.85 });
-const THUG_COLORS = [0x3b3f8c, 0x7a2f2f, 0x2f6b3a, 0x6b4a2f, 0x4a4a4a, 0x6a2f6b];
-const enemies = [];
-const GH = (window.game = window.game || {});   // gameplay hooks (js/gameplay: missions, crimes, progression); see DESIGN.md "Module map / hooks"
-GH.vehicles = VS;   // js/vehicles.js: dispatchPolice(pos, opts), cancelPolice(id), cars, parked, counts(), headlights
-// static body parts (hoodie, legs, shoes, hood, head) merged into one vertex-coloured mesh per hoodie colour:
-// 1 draw call (+1 shadow) per thug instead of 7 (+7)
-const thugBodyGeos = THUG_COLORS.map(hc => {
-  const parts = [[thugTorsoGeo, hc, 0, 0.28, 0], [thugLegGeo, 0x24324a, -0.13, -0.5, 0], [thugLegGeo, 0x24324a, 0.13, -0.5, 0],
-    [thugShoeGeo, 0x151515, -0.13, -0.86, 0.05], [thugShoeGeo, 0x151515, 0.13, -0.86, 0.05], [thugHoodGeo, hc, 0, 0.8, -0.04], [thugHeadGeo, 0x8a6048, 0, 0.8, 0.05]];
-  return mergeGeometries(parts.map(([geo, col, x, y, z]) => {
-    const gg = geo.clone(); gg.translate(x, y, z); const c = new THREE.Color(col), n = gg.attributes.position.count, a = new Float32Array(n * 3);
-    for (let k = 0; k < n; k++) { a[k * 3] = c.r; a[k * 3 + 1] = c.g; a[k * 3 + 2] = c.b; }
-    gg.setAttribute('color', new THREE.BufferAttribute(a, 3)); return gg;
-  }));
-});
-for (let i = 0; i < T.maxEnemies; i++) {
-  const mat = new THREE.MeshLambertMaterial({ color: THUG_COLORS[i % THUG_COLORS.length], emissive: 0x000000 });
-  const bodyMat = new THREE.MeshLambertMaterial({ vertexColors: true, emissive: 0x000000 });
-  const g = new THREE.Group();
-  const body = new THREE.Mesh(thugBodyGeos[i % THUG_COLORS.length], bodyMat); body.castShadow = Q.shadow > 0; g.add(body);
-  const visor = new THREE.Mesh(visorGeo, visorMat); visor.position.set(0, 0.83, 0.17); g.add(visor);   // red mask: marks a thug
-  const armL = new THREE.Mesh(enemyArmGeo, mat); armL.position.set(-0.36, 0.6, 0); g.add(armL);
-  const armR = new THREE.Mesh(enemyArmGeo, mat); armR.position.set(0.36, 0.6, 0); g.add(armR);
-  const blob = new THREE.Mesh(blobGeo, blobMat); blob.visible = false; g.add(blob);
-  g.visible = false; scene.add(g);
-  enemies.push({
-    i, g, mat, bodyMat, armL, armR, blob, p: new V3(), v: new V3(), center: new V3(), alive: false, state: 'ai', hp: T.enemyHP,
-    grounded: false, roof: -1, yaw: 0, tq: new THREE.Quaternion(), angVel: new V3(), flash: 0, hitstun: 0, juggleT: 0,
-    webbedT: 0, yankT: 0, yankFly: 0, hitCd: 0, attackCd: 1, windup: 0, swingT: 0, deadT: 0, respawnT: 0, wanderT: 0, wanderDir: new V3(), lastSplat: 0,
-  });
-}
-function streetPointNear(minR, maxR, out) {
-  for (let tries = 0; tries < 30; tries++) {
-    const a = Math.random() * Math.PI * 2, r = rand(minR, maxR);
-    let x = P.p.x + Math.cos(a) * r, z = P.p.z + Math.sin(a) * r;
-    // snap to nearest street centre line (x or z)
-    const sx = Math.round((x + HALF) / PITCH) * PITCH - HALF, sz = Math.round((z + HALF) / PITCH) * PITCH - HALF;
-    if (Math.abs(sx - x) < Math.abs(sz - z)) x = sx + rand(-4, 4); else z = sz + rand(-4, 4);
-    if (Math.abs(x) > HALF - 5 || Math.abs(z) > HALF - 5) continue;
-    if (groundHeightAt(x, z, 999) > 0) continue;
-    out.set(x, 0, z); return true;
-  }
-  out.set(P.p.x + 10, 0, P.p.z); return false;
-}
-function spawnEnemy(e, onRoof) {
-  e.alive = true; e.state = 'ai'; e.hp = T.enemyHP; e.v.set(0, 0, 0); e.flash = 0; e.hitstun = 0; e.juggleT = 0; e.webbedT = 0; e.yankT = 0;
-  e.windup = 0; e.attackCd = rand(1, 2); e.deadT = 0; e.angVel.set(0, 0, 0); e.g.scale.setScalar(1); e.g.visible = true; e.roof = -1;
-  if (onRoof === undefined) onRoof = enemies.filter(o => o.alive && o.roof >= 0).length < 4;
-  let placed = false;
-  if (onRoof) {
-    const cands = [];
-    for (const i of nearB) {
-      const cx = (bMinX[i] + bMaxX[i]) / 2, cz = (bMinZ[i] + bMaxZ[i]) / 2, d = Math.hypot(cx - P.p.x, cz - P.p.z);
-      // only roofs with open sky above (skips setback podiums whose centre is under the next tier)
-      if (d > 20 && d < 75 && bH[i] < 70 && !insideBuilding(_v5.set(cx, bH[i] + 0.5, cz))) cands.push(i);
-    }
-    if (cands.length) {
-      const b = cands[Math.floor(Math.random() * cands.length)];
-      e.p.set(rand(bMinX[b] + 1.5, bMaxX[b] - 1.5), bH[b], rand(bMinZ[b] + 1.5, bMaxZ[b] - 1.5)); e.roof = b; placed = true;
-    }
-  }
-  if (!placed) streetPointNear(18, 45, e.p);
-  e.yaw = Math.atan2(P.p.x - e.p.x, P.p.z - e.p.z); e.tq.setFromAxisAngle(UP, e.yaw);
-  e.grounded = true; e.center.set(e.p.x, e.p.y + 0.9, e.p.z);
-  if (SHOWCASE) { e.alive = false; e.respawnT = 1e9; e.g.visible = false; }   // clean showcase scenes
-}
-
-// ---------------------------------------------------------------- moves / combo
-const MOVES = {
-  punch:     { name: 'PUNCH', dmg: 12, kb: 5, up: 2.5, stun: 0.45, heavy: false, color: '#ffffff', spark: 0xffe080 },
-  onetwo:    { name: 'ONE-TWO', dmg: 14, kb: 6, up: 2.5, stun: 0.5, heavy: false, color: '#ffffff', spark: 0xffe080 },
-  airjuggle: { name: 'AIR JUGGLE', dmg: 12, kb: 1.2, up: 4.2, stun: 0.6, heavy: false, color: '#7fe0ff', spark: 0x9fe8ff },
-  uppercut:  { name: 'UPPERCUT', dmg: 18, kb: 1.0, up: 7.2, stun: 0.8, heavy: true, color: '#ffcf3f', spark: 0xffc040 },
-  yank:      { name: 'YANK!', dmg: 6, kb: 0, up: 0, stun: 1.0, heavy: false, color: '#ffffff', spark: 0xffffff },
-  yanksmash: { name: 'YANK SMASH', dmg: 26, kb: 13, up: 5, stun: 0.8, heavy: true, color: '#ff8a3d', spark: 0xff8a3d },
-  zipkick:   { name: 'WEB-ZIP KICK', dmg: 34, kb: 18, up: 9, stun: 1.0, heavy: true, color: '#ff4040', spark: 0xff5030 },
-  slam:      { name: 'GROUND SLAM', dmg: 26, kb: 6, up: 11, stun: 1.0, heavy: true, color: '#c070ff', spark: 0xc080ff },
-  webshot:   { name: 'WEB SHOT', dmg: 6, kb: 0, up: 0, stun: 0.3, heavy: false, color: '#e0e0e0', spark: 0xffffff },
-  swingkick: { name: 'SWING KICK', dmg: 24, kb: 16, up: 6, stun: 0.9, heavy: true, color: '#ff4040', spark: 0xff7040 },
-  counter:   { name: 'COUNTER!', dmg: 22, kb: 9, up: 4, stun: 1.0, heavy: true, color: '#7fe0ff', spark: 0x80e0ff },
-  wallsplat: { name: 'WALL SPLAT', dmg: 10, kb: 0, up: 0, stun: 0.8, heavy: true, color: '#ff8a3d', spark: 0xffffff },
-};
-const combo = { count: 0, timer: 0, mult: 1, score: 0, best: 0, kos: 0, lastMove: '', moveName: '', moveT: 0, dirty: true };
-let hitStop = 0, shake = 0, gameTime = 0;
-const flash = { dmg: 0, sense: 0 };
-const hitLog = [];
-function comboAdd(move, dmg, pos, label) {
-  const M = MOVES[move];
-  combo.count++; combo.timer = T.comboWindow;
-  const prev = combo.mult;
-  combo.mult = combo.count >= 35 ? 4 : combo.count >= 20 ? 3 : combo.count >= 10 ? 2 : combo.count >= 5 ? 1.5 : 1;
-  if (combo.mult > prev) Sfx.tier();
-  const variety = move !== combo.lastMove ? 1.25 : 1;
-  combo.score += Math.round(dmg * 10 * combo.mult * variety);
-  combo.best = Math.max(combo.best, combo.count);
-  combo.lastMove = move; combo.moveName = M.name; combo.moveT = 1.0; combo.dirty = true;
-  if (hitLog.length < 400) hitLog.push(gameTime.toFixed(2) + ' ' + move + ' #' + combo.count);
-  popup(label || M.name, pos, label ? '#ff4040' : M.color);
-}
-function comboBreak() { combo.count = 0; combo.mult = 1; combo.dirty = true; }
-
-function pulse(hi, intensity, ms) {
-  const gp = hands[hi].gamepad;
-  try { if (gp && gp.hapticActuators && gp.hapticActuators[0]) gp.hapticActuators[0].pulse(intensity, ms); } catch (e) { }
-}
-
-function hitEnemy(e, move, dir, hand, scale = 1) {
-  if (!e.alive || e.state === 'dead' || (e.hitCd > 0 && move !== 'slam')) return false;
-  lastFightT = gameTime; lastFight.copy(e.p);
-  const airborne = !e.grounded;
-  if (move === 'punch') {
-    if (e.windup > 0 && e.state === 'ai') move = 'counter'; // interrupt a telegraphed attack
-    else if (e.yankT > 0) move = 'yanksmash';
-    else if (airborne) move = 'airjuggle';
-    else if (hand && gameTime - hands[1 - hand.i].lastPunchT < 0.6) move = 'onetwo';
-  }
-  if (move === 'uppercut' && airborne) move = 'airjuggle';
-  if (GH.filterHit && GH.filterHit(e, move, hand) === false) return false;   // e.g. a brute blocking punches
-  if (hand) hand.lastPunchT = gameTime;
-  const M = MOVES[move];
-  let dmg = M.dmg * scale;
-  if (e.webbedT > 0 && move !== 'webshot') { dmg *= 1.5; if (M.heavy) e.webbedT = 0; }
-  e.hp -= dmg; e.hitCd = 0.07;
-  _v1.copy(dir); _v1.y = 0; if (_v1.lengthSq() < 1e-4) _v1.set(0, 0, 1); _v1.normalize();
-  switch (move) {
-    case 'airjuggle': e.v.set(_v1.x * M.kb, Math.max(e.v.y, M.up), _v1.z * M.kb); e.juggleT = 0.9; break;
-    case 'uppercut': e.v.set(_v1.x * M.kb, M.up, _v1.z * M.kb); e.juggleT = 1.1; break;
-    case 'slam': e.v.set(_v1.x * M.kb, M.up * scale, _v1.z * M.kb); e.juggleT = 1.0; break;
-    case 'swingkick': { const s = Math.min(26, P.v.length() * 0.9); e.v.set(_v1.x * s, M.up, _v1.z * s); break; }
-    case 'webshot': e.webbedT = 2.6; e.v.multiplyScalar(0.2); break;
-    case 'yank': case 'wallsplat': break;
-    default: e.v.set(_v1.x * M.kb, Math.max(e.v.y, M.up), _v1.z * M.kb);
-  }
-  if (move === 'yanksmash') e.yankT = 0;
-  if (M.up > 0) e.grounded = false;
-  e.state = 'hit'; e.hitstun = M.stun; e.flash = 0.12; e.windup = 0;
-  const spin = M.heavy ? 14 : 6;
-  e.angVel.set(rand(-1, 1), rand(-0.5, 0.5), rand(-1, 1)).multiplyScalar(spin);
-  _v2.copy(e.center).addScaledVector(_v1, -0.45);
-  burst(_v2, M.heavy ? 40 : 18, M.spark, M.heavy ? 9 : 6, 0.4, 0.6, _v1.clone().multiplyScalar(-0.5));
-  if (e.hp <= 0) {
-    e.state = 'dead'; e.deadT = 0; e.v.multiplyScalar(1.3); e.v.y = Math.max(e.v.y, 7); e.angVel.multiplyScalar(1.5);
-    combo.kos++; Sfx.ko();
-    for (const h of hands) if (h.web.active && h.web.enemy === e) releaseWeb(h, true);
-  }
-  comboAdd(move, dmg, _v3.copy(e.center).add(_v4.set(0, 0.9, 0)), e.hp <= 0 ? 'K.O.' : null);
-  if (GH.onHit) GH.onHit(e, move, dmg);
-  hitStop = Math.max(hitStop, move === 'webshot' ? 0.03 : M.heavy ? T.hitStopHeavy : T.hitStopLight);
-  Sfx.punch(M.heavy);
-  if (hand) pulse(hand.i, M.heavy ? 1 : 0.65, M.heavy ? 90 : 45); else { pulse(0, M.heavy ? 1 : 0.5, 70); pulse(1, M.heavy ? 1 : 0.5, 70); }
-  shake = Math.max(shake, M.heavy ? 0.2 : 0.08);
-  if (!P.grounded && !P.zip && !P.slamming) P.v.y = Math.max(P.v.y, 3.5); // air stall keeps juggles going
-  return true;
-}
-
-function hurtPlayer(dmg, fromDir) {
-  if (P.invuln > 0) return;
-  P.hp -= dmg; P.invuln = 0.7; P.lastHurt = gameTime;
-  if (hitLog.length < 400) hitLog.push(gameTime.toFixed(2) + ' PLAYER HURT');
-  P.v.addScaledVector(fromDir, 7); P.v.y += 3;
-  flash.dmg = 0.6; Sfx.hurt(); pulse(0, 1, 140); pulse(1, 1, 140); shake = Math.max(shake, 0.25);
-  comboBreak();
-  if (P.hp <= 0) {
-    popup('KNOCKED OUT', _v4.copy(chest).addScaledVector(camFwd, 3), '#ff4040', 1.5);
-    P.hp = 100; P.p.set(0, 0, 0); P.v.set(0, 0, 0); combo.score = Math.floor(combo.score * 0.5);
-    for (const h of hands) releaseWeb(h, true);
-  }
-}
-
-// ---------------------------------------------------------------- web actions
-const _anchorOut = { point: new V3(), normal: new V3() };
-function findEnemyInCone(o, d, coneDeg, range) {
-  let best = null, bestA = Infinity;
-  for (const e of enemies) {
-    if (!e.alive || e.state === 'dead') continue;
-    _v1.subVectors(e.center, o); const dist = _v1.length(); if (dist > range || dist < 0.8) continue;
-    const a = Math.acos(clamp(_v1.dot(d) / dist, -1, 1)) / DEG;
-    // generous up close, tighter far away (so swinging past rooftop thugs does not grab them by accident)
-    const lim = dist < 6 ? coneDeg * 2 : coneDeg * clamp(20 / dist, 0.4, 1);
-    if (a < lim && a + dist * 0.05 < bestA) { bestA = a + dist * 0.05; best = e; }
-  }
-  return best;
-}
-function previewAim(h) {
-  const pv = h.preview;
-  pv.enemy = findEnemyInCone(h.aimO, h.aimD, T.enemyWebCone, T.enemyWebRange);
-  if (pv.enemy) { // a wall directly in the aim line in front of the thug wins
-    const t = raycastCity(h.aimO, h.aimD, T.webRange);
-    if (t > 0 && t < h.aimO.distanceTo(pv.enemy.center) - 1) pv.enemy = null;
-  }
-  pv.ok = pv.enemy ? true : findAnchor(h.aimO, h.aimD, _anchorOut);
-  if (pv.ok && !pv.enemy) { pv.point.copy(_anchorOut.point); pv.normal.copy(_anchorOut.normal); }
-}
-function fireWeb(h) {
-  previewAim(h);
-  const w = h.web;
-  Sfx.thwip(); pulse(h.i, 0.25, 25);
-  if (hitLog.length < 400) hitLog.push(gameTime.toFixed(2) + ' web ' + (h.preview.ok ? (h.preview.enemy ? 'enemy' : 'building') : 'MISS') + ' h' + h.i);
-  if (!h.preview.ok) { w.miss = 0.18; w.missEnd.copy(h.aimO).addScaledVector(h.aimD, 30); return; }
-  w.active = true; w.t = 0;
-  if (h.preview.enemy) { w.kind = 'enemy'; w.enemy = h.preview.enemy; w.anchor.copy(w.enemy.center); w.rest = Math.max(2, chest.distanceTo(w.anchor)); return; }
-  w.kind = 'building'; w.enemy = null; w.anchor.copy(h.preview.point);
-  updateChest();
-  w.rest = Math.max(T.webMinRest, chest.distanceTo(w.anchor) * T.webAttachShorten);
-  if (P.grounded && w.anchor.y > chest.y + 2) P.v.y = Math.max(P.v.y, 5);
-  if (P.onWall) { _v1.subVectors(w.anchor, chest).normalize(); if (_v1.dot(P.wallN) > -0.3) P.onWall = false; }
-  P.slamming = false;
-}
-function releaseWeb(h, silent) {
-  const w = h.web;
-  if (!w.active) return;
-  w.active = false;
-  if (w.kind === 'building') P.lastRelease = gameTime;
-  if (w.kind === 'building' && !silent && !P.grounded) {
-    updateChest();
-    _v1.subVectors(chest, w.anchor).normalize(); // anchor -> player
-    const speed = P.v.length();
-    if (speed > 6) {
-      const bottom = _v1.y < -Math.cos(45 * DEG); // near bottom of the arc
-      const k = bottom ? 1 : 0.35;
-      _v2.copy(P.v).normalize();
-      P.v.addScaledVector(_v2, T.releaseBoost * k); P.v.y += T.releaseUp * k;
-      Sfx.whoosh(); pulse(h.i, 0.3, 30);
-    }
-  }
-  w.enemy = null; w.kind = '';
-}
-function yankEnemy(h) {
-  const e = h.web.enemy; if (!e || !e.alive) return;
-  _v1.copy(camFwd); _v1.y = 0; _v1.normalize();
-  const target = _v2.copy(chest).addScaledVector(_v1, 1.6); target.y = Math.max(target.y - 0.6, 0);
-  const t = 0.35, g = T.gravity;
-  e.v.subVectors(target, e.p).divideScalar(t); e.v.y += 0.5 * g * t;
-  hitEnemy(e, 'yank', _v1.clone().negate(), h);
-  e.state = 'yanked'; e.yankFly = t; e.yankT = 1.6; e.hitstun = 1; e.grounded = false; e.hitCd = 0;
-  Sfx.zip(); pulse(h.i, 0.8, 60);
-  releaseWeb(h, true);
-}
-function startZip(h) {
-  const w = h.web; if (!w.active || P.zip) return;
-  if (w.kind === 'enemy') P.zip = { kind: 'enemy', enemy: w.enemy, point: new V3(), t: 0 };
-  else P.zip = { kind: 'point', enemy: null, point: w.anchor.clone(), t: 0 };
-  P.onWall = false; P.slamming = false; P.lunge = null;
-  Sfx.zip(); pulse(h.i, 0.7, 60);
-  releaseWeb(h, true);
-}
-// web-shot stun projectiles
-const shots = [];
-const shotGeo = new THREE.IcosahedronGeometry(0.16, 0), shotMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
-for (let i = 0; i < 8; i++) { const m = new THREE.Mesh(shotGeo, shotMat); m.visible = false; scene.add(m); shots.push({ m, p: new V3(), v: new V3(), t: 0, alive: false, target: null }); }
-function fireShot(h) {
-  if (h.shotCd > 0) return; h.shotCd = 0.3;
-  if (GH.onFireShot && GH.onFireShot(h)) return;   // e.g. a charged Web Bomb replaces the shot
-  const s = shots.find(o => !o.alive) || shots[0];
-  s.alive = true; s.t = 0; s.p.copy(h.aimO); s.target = findEnemyInCone(h.aimO, h.aimD, 18, 60);
-  s.v.copy(h.aimD).multiplyScalar(45); s.m.visible = true; s.hand = h;
-  Sfx.thwip(); pulse(h.i, 0.35, 30);
-}
-function updateShots(dt) {
-  for (const s of shots) {
-    if (!s.alive) continue;
-    s.t += dt;
-    if (s.target && s.target.alive && s.target.state !== 'dead') { // homing aim assist
-      _v1.subVectors(s.target.center, s.p).normalize().multiplyScalar(45); s.v.lerp(_v1, Math.min(1, dt * 12));
-    }
-    s.p.addScaledVector(s.v, dt);
-    let done = s.t > 1.5;
-    for (const e of enemies) {
-      if (!e.alive || e.state === 'dead') continue;
-      if (s.p.distanceTo(e.center) < 0.9) { hitEnemy(e, 'webshot', s.v.clone().normalize(), s.hand); done = true; break; }
-    }
-    if (!done && (s.p.y < 0 || insideBuilding(s.p))) { burst(s.p, 10, 0xffffff, 3); done = true; }
-    if (done) { s.alive = false; s.m.visible = false; }
-  }
-}
-
-// ---------------------------------------------------------------- slam
-function startSlam() {
-  if (P.slamCd > 0 || P.slamming || P.zip) return;
-  for (const h of hands) releaseWeb(h, true);
-  if (P.grounded) { P.v.y = 8.5; P.slamPending = 0.24; P.grounded = false; }
-  else beginDive();
-  P.slamCd = 0.5;
-}
-let slamId = 0;
-function beginDive() { slamId++; P.slamming = true; P.v.set(P.v.x * 0.3, -T.slamDiveSpeed, P.v.z * 0.3); Sfx.whoosh(); }
-function slamImpact() {
-  P.slamming = false;
-  Sfx.slam(); shake = Math.max(shake, 0.35); pulse(0, 1, 160); pulse(1, 1, 160); hitStop = Math.max(hitStop, T.hitStopHeavy);
-  ring(P.p, 48, 0xc080ff, 14); ring(P.p, 32, 0xffffff, 8);
-  for (const e of enemies) {
-    if (!e.alive || e.state === 'dead') continue;
-    _v1.subVectors(e.p, P.p); const dy = Math.abs(_v1.y); _v1.y = 0; const d = _v1.length();
-    if (d < T.slamRadius && dy < 3 && e.slamId !== slamId) e.slamId = slamId, hitEnemy(e, 'slam', d > 0.01 ? _v1.divideScalar(d) : _v1.set(0, 0, 1), null, 1 - d / T.slamRadius * 0.4);
-  }
-}
-
-// ---------------------------------------------------------------- player physics
-const _fwd = new V3(), _right = new V3(), _wish = new V3();
-const moveIn = new THREE.Vector2();
-let jumpEdge = false;
-function updatePlayer(dt) {
-  P.invuln -= dt; P.lungeCd -= dt; P.slamCd -= dt;
-  if (P.slamPending > 0) { P.slamPending -= dt; if (P.slamPending <= 0) beginDive(); }
-  updateChest();
-  _fwd.copy(camFwd); _fwd.y = 0; if (_fwd.lengthSq() < 1e-4) _fwd.set(0, 0, -1); _fwd.normalize();
-  _right.set(-_fwd.z, 0, _fwd.x);
-  _wish.copy(_fwd).multiplyScalar(moveIn.y).addScaledVector(_right, moveIn.x);
-  if (_wish.lengthSq() > 1) _wish.normalize();
-
-  if (P.zip) {
-    const Z = P.zip; Z.t += dt;
-    const target = Z.kind === 'enemy' ? Z.enemy.center : Z.point;
-    _v1.subVectors(target, chest); const dist = _v1.length(); _v1.divideScalar(Math.max(dist, 1e-3));
-    P.v.copy(_v1).multiplyScalar(T.zipSpeed);
-    if (Z.kind === 'enemy' && (dist < 1.8)) { hitEnemy(Z.enemy, 'zipkick', _v1, null); P.v.copy(_v1).multiplyScalar(-5); P.v.y = 9; P.zip = null; }
-    else if (Z.kind === 'point' && dist < 2.2) { P.v.copy(_v1).multiplyScalar(10); P.v.y += 6; P.zip = null; }
-    else if (Z.t > 1.2 || (Z.enemy && (!Z.enemy.alive || Z.enemy.state === 'dead'))) P.zip = null;
-  } else if (P.lunge) {
-    const L = P.lunge; L.t += dt;
-    _v1.subVectors(L.e.center, chest); const dist = _v1.length(); _v1.y = 0; _v1.normalize();
-    if (dist < 1.6) { hitEnemy(L.e, L.move, _v1, L.hand); P.v.multiplyScalar(0.15); P.lunge = null; }
-    else if (L.t > 0.5 || !L.e.alive) P.lunge = null;
-    else { P.v.x = _v1.x * T.lungeSpeed; P.v.z = _v1.z * T.lungeSpeed; P.v.y = Math.max(P.v.y, (L.e.center.y - chest.y) * 4); }
-  } else {
-    let g = T.gravity;
-    if (P.onWall) {
-      _v1.copy(P.v); _v1.addScaledVector(P.wallN, -_v1.dot(P.wallN)); _v1.y = 0;
-      g *= _v1.length() > T.wallRunMinSpeed ? T.wallRunGravity : 0;
-    }
-    if (P.slamming) g = 0;
-    P.v.y -= g * dt;
-    let anyWeb = false;
-    for (const h of hands) if (h.web.active && h.web.kind === 'building') anyWeb = true;
-    if (P.grounded) {
-      const tx = _wish.x * T.groundSpeed, tz = _wish.z * T.groundSpeed, a = Math.min(1, T.groundAccel * dt / T.groundSpeed);
-      if (!anyWeb) { P.v.x += (tx - P.v.x) * a; P.v.z += (tz - P.v.z) * a; }
-    } else if (P.onWall) {
-      // climb: forward input climbs up when facing the wall, strafe moves along it
-      const facing = -camFwd.dot(P.wallN);
-      const tang = _v2.set(-P.wallN.z, 0, P.wallN.x);
-      const along = _wish.dot(tang), climb = facing > 0.2 ? moveIn.y : 0;
-      const hs = _v3.copy(P.v); hs.addScaledVector(P.wallN, -hs.dot(P.wallN)); hs.y = 0;
-      if (hs.length() < T.wallRunMinSpeed) {
-        const a = Math.min(1, dt * 10);
-        P.v.y += (climb * T.climbSpeed - P.v.y) * a;
-        const cur = P.v.dot(tang); P.v.addScaledVector(tang, (along * T.climbSpeed - cur) * a);
-      } else P.v.multiplyScalar(1 - 0.3 * dt);
-      P.v.addScaledVector(P.wallN, -1.5); // stay stuck
-      if (P.wallB >= 0 && P.p.y + 1.2 > bH[P.wallB]) { P.v.y = 7.5; P.v.addScaledVector(P.wallN, -4); P.onWall = false; } // vault onto roof
-    } else {
-      P.v.addScaledVector(_wish, (anyWeb ? T.airControlSwing : T.airControl) * dt);
-    }
-    // webs: elastic pendulum constraints. Spring / damping / pump per rope; the hard length limits of two ropes are
-    // solved together below (Gauss-Seidel), so hanging between two buildings and V-swings stay stable (no reel-in).
-    let nW = 0; for (const h of hands) if (h.web.active && h.web.kind === 'building') nW++;
-    for (const h of hands) {
-      const w = h.web; if (!w.active || w.kind !== 'building') continue;
-      _v1.subVectors(chest, w.anchor); let dist = _v1.length(); const n = _v1.divideScalar(Math.max(dist, 1e-3));
-      // Untangled-style hand-over-hand pull: yanking the controller away from the anchor shortens the rope and adds speed
-      const away = h.velS.dot(n);
-      if (away > 1.2) {
-        w.rest = Math.max(T.webMinRest, w.rest - away * T.pullGain * dt);
-        const target = away * T.pullGain, cur = -P.v.dot(n);
-        if (cur < target) P.v.addScaledVector(n, -(target - cur) * Math.min(1, dt * 12));
-      }
-      // ground clearance assist: shorten the rope so the arc does not scrape the street
-      const clear = w.anchor.y - T.groundClearance;
-      if (!P.grounded && w.rest > clear && clear > T.webMinRest) w.rest += (clear - w.rest) * Math.min(1, dt * 6);
-      if (dist > w.rest) {
-        const vr = P.v.dot(n);   // two ropes: a little damping of inward bounce too, so a two-rope hang settles
-        P.v.addScaledVector(n, -(T.webK * (dist - w.rest) + T.webDamp * Math.max(vr, 0) + (nW > 1 ? 1.5 * Math.min(vr, 0) : 0)) * dt);
-      }
-      // swing pump: extra tangential acceleration near the bottom of the arc (shared between ropes: no double energy)
-      if (!P.grounded && n.y < 0) {
-        _v2.copy(P.v).addScaledVector(n, -P.v.dot(n));
-        const ts = _v2.length();
-        if (ts > 1) P.v.addScaledVector(_v2, T.swingPump * (-n.y) * dt / ts / nW);
-      }
-    }
-    // hard length limits (108% of rest), solved jointly for both ropes
-    for (let it = 0; nW && it < (nW > 1 ? 4 : 1); it++) for (const h of hands) {
-      const w = h.web; if (!w.active || w.kind !== 'building') continue;
-      _v1.set(P.p.x, P.p.y + 1.2, P.p.z).sub(w.anchor); const dist = _v1.length(); if (dist < 1e-3) continue; _v1.divideScalar(dist);
-      const lim = w.rest * T.webMaxStretch;
-      if (dist > lim) { P.p.addScaledVector(_v1, lim - dist); const vr2 = P.v.dot(_v1); if (vr2 > 0) P.v.addScaledVector(_v1, -vr2); }
-    }
-    P.v.multiplyScalar(1 - T.airDrag * dt);
-  }
-  // soft speed limit: extra drag above softSpeed so speed still varies; hard cap only as a safety net
-  let sp = P.v.length();
-  if (sp > T.softSpeed && !P.zip && !P.slamming) { P.v.multiplyScalar(1 - Math.min(0.5, (sp - T.softSpeed) * 0.12 * dt)); sp = P.v.length(); }
-  if (sp > T.maxSpeed) P.v.multiplyScalar(T.maxSpeed / sp);
-  // city limits: gentle push back toward the centre
-  const lim = HALF - 4;
-  if (Math.abs(P.p.x) > lim) P.v.x -= Math.sign(P.p.x) * 14 * dt;
-  if (Math.abs(P.p.z) > lim) P.v.z -= Math.sign(P.p.z) * 14 * dt;
-  if (P.v.y < -60) P.v.y = -60;
-  if (jumpEdge) doJump();
-  jumpEdge = false;
-  P.p.addScaledVector(P.v, dt);
-  collidePlayer(dt);
-}
-function doJump() {
-  if (P.onWall) { // wall jump
-    P.v.copy(P.wallN).multiplyScalar(9); P.v.y = 8; _v1.copy(camFwd); _v1.y = 0; P.v.addScaledVector(_v1.normalize(), 5); P.onWall = false; Sfx.whoosh(); return;
-  }
-  if (!P.grounded) return;
-  P.v.y = T.jumpVel; P.grounded = false;
-  // air chase: jump toward a juggled enemy in front of you
-  let best = null, bd = 7;
-  for (const e of enemies) {
-    if (!e.alive || e.state === 'dead' || e.grounded) continue;
-    _v1.subVectors(e.center, chest); const d = _v1.length(); if (d > bd) continue;
-    _v1.y = 0; _v1.normalize(); if (_v1.dot(_fwd) < 0.5) continue; best = e; bd = d;
-  }
-  if (best) {
-    _v1.subVectors(best.center, chest); const h = Math.max(1, _v1.y + 0.6); _v1.y = 0;
-    P.v.y = Math.sqrt(2 * T.gravity * h); const tUp = P.v.y / T.gravity;
-    P.v.x = _v1.x / tUp * 0.8; P.v.z = _v1.z / tUp * 0.8;
-  }
-}
-const _c = new V3();
-function collidePlayer(dt) {
-  const wasGrounded = P.grounded, vy = P.v.y;
-  P.grounded = false; let wallFound = false, roof = -1;
-  for (let s = 0; s < 3; s++) {
-    const off = [0.5, 1.2, 1.65][s], r = [0.5, 0.4, 0.32][s];
-    _c.set(P.p.x, P.p.y + off, P.p.z);
-    resolveSphere(_c, r);
-    P.p.set(_c.x, _c.y - off, _c.z);
-    for (let k = 0; k < nContacts; k++) {
-      const n = contacts[k].n, vn = P.v.dot(n);
-      if (vn < 0) P.v.addScaledVector(n, -vn);
-      if (n.y > 0.6 && s === 0) { P.grounded = true; roof = contacts[k].b; }
-      else if (Math.abs(n.y) < 0.5 && contacts[k].b >= 0) { wallFound = true; P.wallN.copy(n); P.wallB = contacts[k].b; }
-    }
-  }
-  P.roof = P.grounded ? roof : -1;
-  if (Math.abs(P.p.x) > HALF + 40) { P.p.x = Math.sign(P.p.x) * (HALF + 40); P.v.x = 0; }
-  if (Math.abs(P.p.z) > HALF + 40) { P.p.z = Math.sign(P.p.z) * (HALF + 40); P.v.z = 0; }
-  if (P.grounded) {
-    if (!wasGrounded) {
-      if (P.slamming) slamImpact();
-      else if (vy < -16) { Sfx.land(); shake = Math.max(shake, 0.12); pulse(0, 0.5, 60); pulse(1, 0.5, 60); burst(P.p, 14, 0xbbbbbb, 4, 0.4, 0.3); }
-    }
-    P.onWall = false;
-    if (!hands.some(h => h.web.active && h.web.kind === 'building')) { const f = Math.exp(-6 * dt); if (moveIn.lengthSq() < 0.01) { P.v.x *= f; P.v.z *= f; } }
-  } else if (wallFound && !P.slamming && !P.zip) {
-    const webbed = hands.some(h => h.web.active && h.web.kind === 'building');
-    if (!P.onWall && !webbed) { P.onWall = true; P.v.y *= 0.5; pulse(0, 0.2, 20); pulse(1, 0.2, 20); }
-    P.wallLost = 0;
-  } else if (P.onWall) { P.wallLost += dt; if (P.wallLost > 0.15) P.onWall = false; }
-}
-
-// ---------------------------------------------------------------- enemy update
-function updateEnemy(e, dt) {
-  if (!e.alive) { if (GH.noAmbient) return; e.respawnT -= dt; if (e.respawnT <= 0) spawnEnemy(e); return; }
-  e.flash -= dt; e.hitCd -= dt; e.webbedT -= dt; e.yankT -= dt; e.juggleT -= dt; e.attackCd -= dt; e.swingT -= dt;
-  let g = T.gravity * (e.juggleT > 0 ? T.juggleGravity : 1);
-  if (e.state === 'dead') { e.deadT += dt; if (e.deadT > 1.6 && !e.hold) { const s = Math.max(0, 1 - (e.deadT - 1.6) / 0.35); e.g.scale.setScalar(s); if (s <= 0) { e.alive = false; e.g.visible = false; e.respawnT = 2.5; } } }
-  if (e.state === 'ai' && e.webbedT <= 0) aiStep(e, dt);
-  else if (e.grounded) { const f = Math.exp(-(e.webbedT > 0 ? 12 : 6) * dt); e.v.x *= f; e.v.z *= f; }
-  if (e.state === 'yanked') { e.yankFly -= dt; _v1.subVectors(e.center, chest); if (e.yankFly <= 0 || _v1.length() < 1.3) { e.v.multiplyScalar(0.12); e.state = 'hit'; e.hitstun = 0.9; e.juggleT = 0.8; } }
-  e.v.y -= g * dt;
-  e.p.addScaledVector(e.v, dt);
-  // collide
-  const vyBefore = e.v.y, speedBefore = e.v.length();
-  _c.set(e.p.x, e.p.y + 0.45, e.p.z);
-  resolveSphere(_c, 0.45);
-  e.p.set(_c.x, _c.y - 0.45, _c.z);
-  const wasG = e.grounded; e.grounded = false;
-  for (let k = 0; k < nContacts; k++) {
-    const n = contacts[k].n, vn = e.v.dot(n);
-    if (n.y > 0.6) {
-      e.grounded = true;
-      if (!wasG && vyBefore < -11 && e.state !== 'ai') { e.v.y = -vyBefore * 0.3; e.grounded = false; burst(e.p, 8, 0xaaaaaa, 3, 0.3, 0.3); }
-      else if (vn < 0) e.v.addScaledVector(n, -vn);
-    } else if (vn < 0) {
-      if (contacts[k].b >= 0 && speedBefore > 12 && e.state !== 'ai' && gameTime - e.lastSplat > 0.5) { // wall splat: combo extender
-        e.lastSplat = gameTime; e.hitCd = 0; e.v.addScaledVector(n, -vn * 1.4);
-        if (e.state !== 'dead') hitEnemy(e, 'wallsplat', n, null); else e.v.multiplyScalar(0.5);
-      } else e.v.addScaledVector(n, -vn * (e.state === 'ai' ? 1 : 1.35));
-    }
-  }
-  if (e.roof >= 0 && e.p.y < bH[e.roof] - 2) e.roof = -1;
-  if (e.state === 'hit') { e.hitstun -= dt; if (e.hitstun <= 0 && e.grounded && e.webbedT <= 0) e.state = 'ai'; }
-  // orientation: tumble while airborne / hit, upright when recovered
-  if (e.state === 'ai' && e.grounded) {
-    _q1.setFromAxisAngle(UP, e.yaw); e.tq.slerp(_q1, Math.min(1, dt * 10)); e.angVel.set(0, 0, 0);
-  } else {
-    if (e.grounded) e.angVel.multiplyScalar(Math.exp(-8 * dt));
-    const av = e.angVel.length();
-    if (av > 1e-3) { _q1.setFromAxisAngle(_v1.copy(e.angVel).divideScalar(av), av * dt); e.tq.premultiply(_q1); }
-  }
-  e.center.set(e.p.x, e.p.y + 0.9, e.p.z);
-}
-function aiStep(e, dt) {
-  if (e.ai && e.ai(e, dt)) return;   // custom behaviour (js/gameplay: staged, flee, gunner, boss); false = default chase
-  const dx = P.p.x - e.p.x, dz = P.p.z - e.p.z, distH = Math.hypot(dx, dz), dy = P.p.y - e.p.y;
-  const engage = distH < T.enemyAggro && Math.abs(dy) < 3.5 && (e.roof < 0 || P.roof === e.roof || distH < 6);
-  let tx = 0, tz = 0;
-  if (e.windup > 0) {
-    e.windup -= dt; e.yaw = Math.atan2(dx, dz);
-    if (e.windup <= 0) {
-      e.swingT = 0.25; e.attackCd = rand(1.1, 1.9);
-      _v1.set(dx, 0, dz).normalize(); e.v.addScaledVector(_v1, 4);
-      if (distH < 2.2 && Math.abs(dy) < 1.8) {
-        if (Math.hypot(P.v.x, P.v.z) > T.dodgeSpeed || P.zip || P.lunge || P.p.y - e.p.y > 1.0) { /* dodged */ }
-        else hurtPlayer(T.enemyDamage * (e.dmg || 1), _v1);
-      }
-    }
-  } else if (engage) {
-    const ty = Math.atan2(dx, dz); let dyaw = ty - e.yaw; dyaw = Math.atan2(Math.sin(dyaw), Math.cos(dyaw)); e.yaw += dyaw * Math.min(1, dt * 8);
-    if (distH > 1.6) { tx = dx / distH * T.enemySpeed * (e.spd || 1); tz = dz / distH * T.enemySpeed * (e.spd || 1); }
-    else if (e.attackCd <= 0 && !enemies.some(o => o.alive && o.windup > 0)) {
-      e.windup = T.enemyWindup * (e.wind || 1);
-      if (distH < 8) { Sfx.sense(); flash.sense = 0.4; pulse(0, 0.25, 30); pulse(1, 0.25, 30); }
-    }
-  } else {
-    e.wanderT -= dt;
-    if (e.wanderT <= 0) { e.wanderT = rand(1.5, 4); const a = Math.random() * Math.PI * 2; e.wanderDir.set(Math.cos(a), 0, Math.sin(a)).multiplyScalar(Math.random() < 0.4 ? 0 : 1.6); }
-    tx = e.wanderDir.x; tz = e.wanderDir.z;
-    if (tx || tz) e.yaw = Math.atan2(tx, tz);
-    if (distH < 30) e.yaw = Math.atan2(dx, dz); // watch the player
-  }
-  if (e.grounded) { const a = Math.min(1, dt * 8); e.v.x += (tx - e.v.x) * a; e.v.z += (tz - e.v.z) * a; }
-  if (e.roof >= 0 && e.grounded) { const b = e.roof; e.p.x = clamp(e.p.x, bMinX[b] + 0.6, bMaxX[b] - 0.6); e.p.z = clamp(e.p.z, bMinZ[b] + 0.6, bMaxZ[b] - 0.6); }
-}
-function separateEnemies() {
-  for (let a = 0; a < enemies.length; a++) {
-    const A = enemies[a]; if (!A.alive || A.state === 'dead') continue;
-    for (let b = a + 1; b < enemies.length; b++) {
-      const B = enemies[b]; if (!B.alive || B.state === 'dead') continue;
-      const dx = B.p.x - A.p.x, dz = B.p.z - A.p.z, d2 = dx * dx + dz * dz;
-      if (d2 < 0.81 && Math.abs(A.p.y - B.p.y) < 1.5 && d2 > 1e-6) { const d = Math.sqrt(d2), push = (0.9 - d) / 2; A.p.x -= dx / d * push; A.p.z -= dz / d * push; B.p.x += dx / d * push; B.p.z += dz / d * push; }
-    }
-    if (A.state === 'ai') { const dx = A.p.x - P.p.x, dz = A.p.z - P.p.z, d2 = dx * dx + dz * dz; if (d2 < 0.81 && d2 > 1e-6 && Math.abs(A.p.y - P.p.y) < 1.5) { const d = Math.sqrt(d2); A.p.x += dx / d * (0.9 - d); A.p.z += dz / d * (0.9 - d); } }
-  }
-}
-
-// ---------------------------------------------------------------- combat checks (shared)
-function distToEnemy(pt, e) {
-  const y = clamp(pt.y, e.p.y + 0.45, e.p.y + 1.35);
-  return Math.hypot(pt.x - e.p.x, pt.y - y, pt.z - e.p.z);
-}
-const _hd = new V3();
-function handCombat(h, dt) {
-  h.punchCd -= dt; h.shotCd -= dt;
-  const v = h.velS, s = v.length();
-  if (s < 0.5) { h.wasDown = false; return; }
-  _hd.copy(v).divideScalar(s);
-  // record the start of a fast downward swing (rising edge only); stricter on the ground so dropping your arms is not a slam
-  const fastDown = h.hitEnabled && s > (P.grounded ? T.slamHandSpeedGround : T.slamHandSpeed) && _hd.y < -0.65;
-  if (fastDown && !h.wasDown) h.downT = gameTime;
-  h.wasDown = fastDown;
-  if (!h.hitEnabled || h.punchCd > 0 || s < T.punchSpeed || _hd.y < -0.6) return;
-  const upper = _hd.y > 0.55 && s > T.uppercutSpeed;
-  let best = null, bestScore = Infinity;
-  for (const e of enemies) {
-    if (!e.alive || e.state === 'dead') continue;
-    const dc = distToEnemy(h.pos, e);
-    if (dc < 0.45 + T.fistRadius) { _v1.subVectors(e.center, h.pos); if (_v1.dot(_hd) > -0.2 && dc - 10 < bestScore) { best = e; bestScore = dc - 10; } continue; }
-    _v1.subVectors(e.center, chest); const dist = _v1.length();
-    if (dist > T.punchAssistRange) continue;
-    const ang = Math.acos(clamp(_v1.dot(_hd) / dist, -1, 1));
-    if (ang < 65 * DEG && dist + ang < bestScore) { best = e; bestScore = dist + ang; }
-  }
-  if (best) {
-    _v1.subVectors(best.center, chest); _v1.y = 0; _v1.normalize();
-    if (hitEnemy(best, upper ? 'uppercut' : 'punch', _v1, h)) {
-      h.punchCd = T.punchCooldown;
-      const d = Math.hypot(best.p.x - P.p.x, best.p.z - P.p.z); if (d > 1.4 && P.grounded) P.v.addScaledVector(_v1, 3); // magnetism
-    }
-    return;
-  }
-  // freeflow lunge toward an enemy in the swing direction
-  if (P.lungeCd > 0 || P.zip || s < T.punchSpeed * 1.2) return;
-  _v2.copy(_hd); _v2.y = 0; if (_v2.lengthSq() < 0.05) _v2.copy(_fwd); _v2.normalize(); _v2.lerp(_fwd, 0.5).normalize();
-  let le = null, ls = Infinity;
-  for (const e of enemies) {
-    if (!e.alive || e.state === 'dead') continue;
-    _v1.subVectors(e.center, chest); const dist = _v1.length(); if (dist > T.lungeRange || Math.abs(_v1.y) > 4) continue;
-    _v1.y = 0; _v1.normalize(); const a = Math.acos(clamp(_v1.dot(_v2), -1, 1));
-    if (a < 30 * DEG && dist + a * 4 < ls) { le = e; ls = dist + a * 4; }
-  }
-  if (le) { P.lunge = { e: le, move: upper ? 'uppercut' : 'punch', hand: h, t: 0 }; P.lungeCd = 0.4; h.punchCd = 0.1; Sfx.whoosh(); }
-}
-function bodyCombat() {
-  const sp = P.v.length();
-  if (sp < 12 || P.zip) return;
-  const swinging = P.slamming || gameTime - P.lastRelease < T.releaseKickWindow || hands.some(h => h.web.active && h.web.kind === 'building');
-  if (swinging) for (const e of enemies) {
-    if (!e.alive || e.state === 'dead' || e.hitCd > 0) continue;
-    if (chest.distanceTo(e.center) < 1.5 || P.p.distanceTo(e.center) < 1.3) {
-      _v1.copy(P.v).normalize(); hitEnemy(e, 'swingkick', _v1, null); P.v.multiplyScalar(0.8); e.hitCd = 0.4;
-    }
-  }
-  // slam spike: hitting an airborne enemy during a dive
-  if (P.slamming) for (const e of enemies) if (e.alive && e.state !== 'dead' && e.slamId !== slamId && P.p.distanceTo(e.center) < 1.6) { e.slamId = slamId; e.hitCd = 0; hitEnemy(e, 'slam', _v1.set(0, -1, 0.01), null); }
-}
-
-// ---------------------------------------------------------------- input: desktop
-let mode = 'menu';
-const keys = new Set(); const mouseBtn = [false, false, false];
-let yaw = 0, pitch = 0, helpOn = true, helpT = 0;
-addEventListener('keydown', e => {
-  if (mode !== 'desktop') return;
-  if (!e.repeat) onKey(e.code);
-  keys.add(e.code);
-  if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
-});
+// ---------------------------------------------------------------- desktop fly-cam
+const keys = new Set();
+addEventListener('keydown', e => { keys.add(e.code); const n = parseInt(e.key); if (n >= 1 && n <= VIEW_NAMES.length) setView(VIEW_NAMES[n - 1]); });
 addEventListener('keyup', e => keys.delete(e.code));
-addEventListener('blur', () => { keys.clear(); mouseBtn.fill(false); });
-renderer.domElement.addEventListener('mousedown', e => {
-  if (mode !== 'desktop') return;
-  if (document.pointerLockElement !== renderer.domElement && renderer.domElement.requestPointerLock) { try { const r = renderer.domElement.requestPointerLock(); if (r && r.catch) r.catch(() => { }); } catch (err) { } }
-  mouseBtn[e.button] = true;
-});
-addEventListener('mouseup', e => { mouseBtn[e.button] = false; });
-renderer.domElement.addEventListener('contextmenu', e => e.preventDefault());
+renderer.domElement.addEventListener('click', () => { if (!renderer.xr.isPresenting) renderer.domElement.requestPointerLock?.(); });
+let dragging = false;
+renderer.domElement.addEventListener('mousedown', () => dragging = true);
+addEventListener('mouseup', () => dragging = false);
 addEventListener('mousemove', e => {
-  if (mode !== 'desktop' || document.pointerLockElement !== renderer.domElement) return;
-  yaw -= e.movementX * 0.0022; pitch = clamp(pitch - e.movementY * 0.0022, -1.5, 1.5);
+  if (document.pointerLockElement !== renderer.domElement && !dragging) return;
+  yaw -= e.movementX * 0.0025; pitch = clamp(pitch - e.movementY * 0.0025, -Math.PI / 2, Math.PI / 2);
 });
-let shotAlt = 0;
-function playAnim(h, k) { h.anim = k; h.animT = 0; }
-function onKey(code) {
-  if (code === 'KeyQ') playAnim(hands[0], animPunch(0));
-  if (code === 'KeyE') playAnim(hands[1], animPunch(1));
-  if (code === 'KeyR') { const h = hands[1].anim ? hands[0] : hands[1]; playAnim(h, animUpper(h.i)); }
-  if (code === 'KeyG') { playAnim(hands[0], animSlam(0)); playAnim(hands[1], animSlam(1)); }
-  if (code === 'KeyF') { hands[shotAlt].click = true; shotAlt = 1 - shotAlt; }
-  if (code === 'Space') jumpEdge = true;
-  if (code === 'KeyH') { helpOn = !helpOn; helpT = 0; el('help').style.opacity = helpOn ? 1 : 0; }
-}
-const _off = new V3(), _prevOff = new V3();
-function readDesktop(dt) {
-  if (keys.has('ArrowLeft')) yaw += 2.2 * dt; if (keys.has('ArrowRight')) yaw -= 2.2 * dt;
-  if (keys.has('ArrowUp')) pitch = clamp(pitch + 1.6 * dt, -1.5, 1.5); if (keys.has('ArrowDown')) pitch = clamp(pitch - 1.6 * dt, -1.5, 1.5);
-  camera.rotation.set(pitch, yaw, 0, 'YXZ');
-  moveIn.set((keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0), (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0));
-  const shift = keys.has('ShiftLeft') || keys.has('ShiftRight');
-  hands[0].trigger = mouseBtn[0] || keys.has('KeyZ'); hands[1].trigger = mouseBtn[2] || keys.has('KeyX');
-  for (const h of hands) {
-    h.grip = shift; h.face = keys.has('KeyC');
-    // animated fist offset in camera space -> body-relative velocity (camera rotation does not count as a swing)
-    if (h.anim) { h.animT += dt; h.hitEnabled = !!evalAnim(h.anim, h.animT, _off, _segVel); if (h.animT > h.anim[h.anim.length - 1][0]) { h.anim = null; h.hitEnabled = true; } }
-    else { _off.copy(REST[h.i]); _segVel.set(0, 0, 0); h.hitEnabled = true; }
-    h.local.copy(_off);
-    h.vel.copy(_segVel).applyQuaternion(camera.quaternion); // camera rotation itself never counts as a swing
-    h.velS.copy(h.vel);
-  }
-}
-function placeDesktopHands() {
-  for (const h of hands) {
-    h.pos.copy(h.local).applyMatrix4(camera.matrixWorld);
-    h.q.copy(camera.quaternion);
-    h.aimO.copy(h.pos);
-    h.aimD.set(h.side * 0.08, 0.13, -1).normalize().applyQuaternion(camera.quaternion);
-  }
-}
+addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
 
-// ---------------------------------------------------------------- input: VR
-const xr = [0, 1].map(i => {
-  const c = renderer.xr.getController(i), g = renderer.xr.getControllerGrip(i);
-  rig.add(c); rig.add(g);
-  c.addEventListener('connected', e => { c.userData.src = e.data; });
-  c.addEventListener('disconnected', () => { c.userData.src = null; });
-  return { c, g };
-});
-const prevHeadOff = new V3(); let headSkip = 2, headInit = false, snapReady = true;
-const _gp = new V3();
-function readVR(dt) {
-  // room-scale: physical head movement moves the body
-  _v1.set(camera.position.x, 0, camera.position.z).applyQuaternion(rig.quaternion);
-  // skip the first frames (camera still holds the menu pose) and ignore jumps (tracking loss / recenter)
-  const hdx = _v1.x - prevHeadOff.x, hdz = _v1.z - prevHeadOff.z;
-  if (headInit && headSkip <= 0 && hdx * hdx + hdz * hdz < 0.25) { P.p.x += hdx; P.p.z += hdz; }
-  headSkip--; prevHeadOff.copy(_v1); headInit = true;
-  moveIn.set(0, 0);
-  for (const h of hands) { h.tracked = false; h.gamepad = null; }
-  let turned = false;
-  for (const { c, g } of xr) {
-    const src = c.userData.src; if (!src) continue;
-    const h = hands[src.handedness === 'left' ? 0 : 1];
-    h.tracked = true; h.gamepad = src.gamepad || null;
-    const gp = src.gamepad;
-    if (gp) {
-      const b = gp.buttons, ax = gp.axes;
-      h.trigger = b[0] ? b[0].value > 0.45 : false;
-      h.grip = b[1] ? b[1].value > 0.5 : false;
-      h.click = b[3] ? b[3].pressed : false;
-      const sx = ax.length >= 4 ? ax[2] : (ax[0] || 0), sy = ax.length >= 4 ? ax[3] : (ax[1] || 0);
-      if (h.i === 0) {
-        moveIn.set(Math.abs(sx) > 0.15 ? sx : 0, Math.abs(sy) > 0.15 ? -sy : 0);
-        h.face = b[5] ? b[5].pressed : false; // Y = zip
-      } else {
-        h.face = b[5] ? b[5].pressed : false; // B = zip
-        if (b[4] && b[4].pressed && !h.prevA) jumpEdge = true; h.prevA = b[4] ? b[4].pressed : false;
-        if (Math.abs(sx) > 0.7 && snapReady) { rig.rotateY(-Math.sign(sx) * 30 * DEG); snapReady = false; turned = true; }
-        if (Math.abs(sx) < 0.3) snapReady = true;
-      }
-    }
-    // body-relative hand velocity from rig-local grip pose
-    if (!h.wasTracked) { h.local.copy(g.position); h.velS.set(0, 0, 0); }
-    _prevOff.copy(h.local); h.local.copy(g.position);
-    h.vel.subVectors(h.local, _prevOff).divideScalar(Math.max(dt, 1e-4)).applyQuaternion(rig.quaternion);
-    if (h.vel.lengthSq() > 15 * 15) h.vel.set(0, 0, 0); // no human swings faster than ~15 m/s: tracking glitch
-    h.velS.lerp(h.vel, 0.6);
-  }
-  for (const h of hands) h.wasTracked = h.tracked;
-  if (turned) { for (const h of hands) h.velS.set(0, 0, 0); prevHeadOff.set(camera.position.x, 0, camera.position.z).applyQuaternion(rig.quaternion); }
-}
-function placeVRHands() {
-  for (const { c, g } of xr) {
-    const src = c.userData.src; if (!src) continue;
-    const h = hands[src.handedness === 'left' ? 0 : 1];
-    g.getWorldPosition(h.pos); g.getWorldQuaternion(h.q);
-    c.getWorldPosition(h.aimO); c.getWorldQuaternion(_q1); h.aimD.set(0, 0, -1).applyQuaternion(_q1);
-  }
-}
-
-// ---------------------------------------------------------------- shared per-frame hand actions
-// YANK-LAUNCH: while a web holds a building, a fast pull of that hand toward the body (VR: > T.yankSpeed along the
-// rope; desktop: tap Shift) followed by releasing the trigger within T.yankWindow flings you the way you yanked:
-// 75% the reverse of the hand's yank velocity, 25% rope tension, ADDED to your momentum (no homing to the anchor).
-// Both hands = a stronger, averaged launch (the second release within 0.15 s adds 60%).
-let lastLaunchT = -9;
-function yankLaunch(h) {
-  _v2.copy(h.yankV).negate().normalize().multiplyScalar(1 - T.yankRopeBlend).addScaledVector(_v3.copy(h.yankN).negate(), T.yankRopeBlend);
-  if (_v2.lengthSq() < 1e-6) return false; _v2.normalize();
-  let imp = clamp((h.yankS - T.yankSpeed) * T.yankGain + T.yankMin, T.yankMin, T.yankMax);
-  const both = gameTime - lastLaunchT < 0.15; if (both) imp *= 0.6;
-  P.v.addScaledVector(_v2, imp); P.grounded = false; P.onWall = false; P.slamming = false;
-  lastLaunchT = gameTime; h.yankT = -9;
-  if (hitLog.length < 400) hitLog.push(gameTime.toFixed(2) + ' yanklaunch h' + h.i + ' imp ' + imp.toFixed(1) + (both ? ' both' : ''));
-  Sfx.whoosh(); Sfx.zip(); pulse(0, 0.9, 70); pulse(1, 0.9, 70);
-  if (GH.onLaunch) GH.onLaunch(_v2, imp, both);   // speed lines (js/gameplay)
-  return true;
-}
-function handActions() {
-  for (const h of hands) {
-    const w = h.web;
-    if (h.edge('trigger')) fireWeb(h);
-    if (w.active && w.kind === 'building') {   // track yanks on this rope
-      _v1.subVectors(chest, w.anchor).normalize();
-      const tow = mode === 'desktop' ? (h.edge('grip') ? T.yankSpeed + 3 : 0) : h.velS.dot(_v1);   // + = hand moving toward the body
-      if (tow > T.yankSpeed && (tow > h.yankS || gameTime - h.yankT > 0.12)) {
-        h.yankS = tow; h.yankN.copy(_v1);
-        if (mode === 'desktop') { _v4.copy(camFwd); _v4.y = 0; _v4.normalize(); h.yankV.copy(_v4).multiplyScalar(0.8).add(_v5.set(0, 0.6, 0)).multiplyScalar(-tow); }   // desktop: flings forward-up where you look
-        else h.yankV.copy(h.velS);
-      }
-      if (tow > T.yankSpeed) h.yankT = gameTime;
-    }
-    if (h.released('trigger')) {
-      if (w.active && w.kind === 'building' && gameTime - h.yankT < (mode === 'desktop' ? 0.5 : T.yankWindow) && yankLaunch(h)) releaseWeb(h, true);
-      else releaseWeb(h);
-    }
-    if (w.active && w.kind === 'enemy') {
-      if (!w.enemy || !w.enemy.alive || w.enemy.state === 'dead') releaseWeb(h, true);
-      else if (GH.webCombo && GH.webCombo(h)) { /* both webs on one enemy: zip kick / web slam / swing throw (js/gameplay/webcombo.js) */ }
-      else if (h.edge('grip') || (h.grip && h.velS.dot(_v1.subVectors(w.enemy.center, h.pos).normalize()) < -1.5)) yankEnemy(h);
-    }
-    if (h.edge('click')) fireShot(h);
-    h.prev.trigger = h.trigger; h.prev.grip = h.grip; h.prev.face = h.face; h.prev.click = h.click;
-  }
-  if (mode === 'desktop') { hands[0].click = false; hands[1].click = false; }
-}
-// two-handed ground slam gesture (both fists down fast within 0.2 s of each other); frame-rate independent
-function slamGesture() {
-  const a = hands[0].downT, b = hands[1].downT;
-  if (a > 0 && b > 0 && Math.abs(a - b) < 0.2) { hands[0].downT = -9; hands[1].downT = -9; startSlam(); }
-  for (const h of hands) if (gameTime - h.downT > 0.25) h.downT = -9;
-}
-
-// ---------------------------------------------------------------- HUD
-const el = id => document.getElementById(id);
-const hud = { hpWrap: el('hpWrap'), hp: el('hp'), comboBox: el('comboBox'), comboN: el('comboN'), mult: el('mult'), help: el('help') };
-function makePanel(w, h, cw, ch) {
-  const cv = document.createElement('canvas'); cv.width = cw; cv.height = ch;
-  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthTest: false, fog: false }));
-  m.renderOrder = 997; return { m, cv, tex, g: cv.getContext('2d') };
-}
-// VR: tiny wrist readout, combo count only, only while a combo is active (fades out after)
-const wrist = makePanel(0.1, 0.05, 256, 128);
-wrist.m.position.set(0, 0.05, 0.13); wrist.m.rotation.x = -Math.PI / 3; wrist.m.visible = false; hands[0].mesh.add(wrist.m);
-let fps = 0, fpsAcc = 0, fpsN = 0, comboFade = 0, lastShown = 0, lastMult = 1;
-function drawWrist(n, mult) {
-  const g = wrist.g; g.clearRect(0, 0, 256, 128);
-  g.textAlign = 'center'; g.lineWidth = 8; g.strokeStyle = '#000';
-  g.font = 'italic 900 72px system-ui, Arial'; g.fillStyle = '#fff'; g.strokeText(String(n), 100, 80); g.fillText(String(n), 100, 80);
-  if (mult > 1) { g.font = 'italic 900 40px system-ui, Arial'; g.fillStyle = '#ffcf3f'; g.strokeText('x' + mult, 200, 80); g.fillText('x' + mult, 200, 80); }
-  wrist.tex.needsUpdate = true;
-}
-function updateHUD(dt) {
-  fpsAcc += dt; fpsN++; if (fpsAcc > 0.5) { fps = Math.round(fpsN / fpsAcc); fpsAcc = 0; fpsN = 0; } // kept for the test hook only, not shown
-  // combo readout: shown while active, then fades out
-  if (combo.count > 0) { comboFade = 1; if (combo.count !== lastShown || combo.mult !== lastMult) { lastShown = combo.count; lastMult = combo.mult; if (mode === 'vr') drawWrist(combo.count, combo.mult); else { hud.comboN.textContent = combo.count; hud.mult.textContent = combo.mult > 1 ? 'x' + combo.mult : ''; } } }
-  else { comboFade = Math.max(0, comboFade - dt * 2); lastShown = 0; }
-  combo.dirty = false;
-  if (mode === 'vr') { wrist.m.visible = comboFade > 0; wrist.m.material.opacity = comboFade; return; }
-  hud.comboBox.style.opacity = comboFade;
-  // health: thin bar, only visible while hurt
-  hud.hp.style.width = clamp(P.hp, 0, 100) + '%';
-  hud.hpWrap.style.opacity = P.hp < 99 ? 0.8 : 0;
-  // help: only for the first ~5 s of play (H toggles it back)
-  if (helpOn) { helpT += dt; if (helpT > 5) { helpOn = false; hud.help.style.opacity = 0; } }
-}
-
-// ---------------------------------------------------------------- visuals per frame
-function updateVisuals(dt) {
-  // hands, webs, reticles
-  for (const h of hands) {
-    const show = (mode === 'desktop' || h.tracked) && !window.__hideHands;
-    h.mesh.visible = show;
-    if (show) { h.mesh.position.copy(h.pos); h.mesh.quaternion.copy(h.q); }
-    // suit hands (js/people/hands.js): fist when punching / gripping, web-shooter pose while the trigger is held
-    if (show && h.mesh.userData.setPose) h.mesh.userData.setPose(dt, {
-      fist: h.grip || h.anim || h.velS.length() > 2.2 || gameTime - h.lastPunchT < 0.35 ? 1 : 0,
-      web: h.trigger ? 1 : 0,
-    });
-    const w = h.web;
-    let end = null;
-    if (w.active) { if (w.kind === 'enemy' && w.enemy) w.anchor.copy(w.enemy.center); end = w.anchor; w.t += dt; }
-    else if (w.miss > 0) { w.miss -= dt; end = w.missEnd; }
-    if (end && show) {
-      const len = h.pos.distanceTo(end), grow = w.active ? Math.min(1, w.t / 0.06) : 1 - w.miss / 0.18;
-      h.webMesh.visible = true; h.webMesh.position.copy(h.pos); h.webMesh.lookAt(end); h.webMesh.scale.set(1, 1, Math.max(0.01, len * grow));
-    } else h.webMesh.visible = false;
-    // aim preview (every other frame per hand)
-    if (!w.active && show && (frame + h.i) % 2 === 0) previewAim(h);
-    const r = h.reticle;
-    if (!w.active && show && h.preview.ok) {
-      r.visible = true;
-      r.position.copy(h.preview.enemy ? h.preview.enemy.center : h.preview.point);
-      const d = r.position.distanceTo(camWorld); r.scale.setScalar(d * 0.013);
-      r.material.color.setHex(h.preview.enemy ? 0xffd040 : (h.i ? 0xff5050 : 0x50a0ff));
-      r.lookAt(camWorld);
-    } else r.visible = false;
-  }
-  // enemies
-  let si = 0;
-  for (const e of enemies) {
-    if (!e.alive) { setShadow(si++, 0, 0, 0, false); continue; }
-    e.g.position.set(e.p.x, e.p.y + 0.9, e.p.z); e.g.quaternion.copy(e.tq);
-    if (e.flash > 0) e.mat.emissive.setRGB(0.42, 0.34, 0.24);
-    else if (e.windup > 0) { const f = 0.5 + 0.5 * Math.sin(gameTime * 40); e.mat.emissive.setRGB(0.9 * f + 0.3, 0.25 * f, 0); }
-    else if (e.state === 'dead') e.mat.emissive.setRGB(0.15, 0, 0);
-    else e.mat.emissive.setRGB(0, 0, 0);
-    e.bodyMat.emissive.copy(e.mat.emissive).multiplyScalar(0.3);   // body (jeans, head) glows less than hoodie arms
-    const wp = e.windup > 0 ? 1 - e.windup / T.enemyWindup : 0;
-    e.armR.rotation.x = e.windup > 0 ? -2.6 * wp : e.swingT > 0 ? -2.6 + (0.25 - e.swingT) / 0.25 * 3.6 : (e.state === 'ai' ? Math.sin(gameTime * 8 + e.i) * 0.4 * Math.min(1, Math.hypot(e.v.x, e.v.z) / 3) : -1.2);
-    e.armL.rotation.x = e.state === 'ai' ? -Math.sin(gameTime * 8 + e.i) * 0.4 * Math.min(1, Math.hypot(e.v.x, e.v.z) / 3) : -1.8;
-    e.blob.visible = e.webbedT > 0; if (e.blob.visible) e.blob.scale.setScalar(Math.min(1, (2.6 - e.webbedT) * 6) * 1.05);
-    setShadow(si++, e.p.x, e.p.y, e.p.z, true);
-  }
-  setShadow(si, P.p.x, P.p.y, P.p.z, true);
-  shadowMesh.instanceMatrix.needsUpdate = true;
-  for (const s of shots) if (s.alive) s.m.position.copy(s.p);
-  // damage / spider-sense screen-edge flash (no speed vignette)
-  flash.dmg -= dt; flash.sense -= dt;
-  const sp = P.v.length();
-  if (flash.dmg > 0) { edgeMat.uniforms.tint.value.setRGB(0.9, 0, 0); edgeMat.uniforms.tintAmt.value = flash.dmg * 1.3; }
-  else if (flash.sense > 0) { edgeMat.uniforms.tint.value.setRGB(1, 0.45, 0); edgeMat.uniforms.tintAmt.value = flash.sense * 0.9; }
-  else edgeMat.uniforms.tintAmt.value = 0;
-  edge.visible = edgeMat.uniforms.tintAmt.value > 0.01;
-  Sfx.wind(sp, dt);
-}
-
-// ---------------------------------------------------------------- main loop
-let last = performance.now(), frame = 0, nearT = 0, menuT = 0;
-function updateCameraDesktop(dt) {
-  shake = Math.max(0, shake - dt * 1.2);
-  const s = shake * shake * 2;
-  camera.position.set(rand(-1, 1) * s, 1.6 + rand(-1, 1) * s, rand(-1, 1) * s);
-  const sp = P.v.length(), fovT = 75 + clamp((sp - 10) * 0.6, 0, 18);
-  camera.fov += (fovT - camera.fov) * Math.min(1, dt * 4); camera.updateProjectionMatrix();
-  const hh = 0.15 * Math.tan(camera.fov * DEG / 2), hw = hh * camera.aspect;
-  edge.scale.set(hw / 0.3 * 1.1, hh / 0.3 * 1.1, 1);
-}
-function loop() {
-  const now = performance.now(); let dt = (now - last) / 1000; last = now; dt = Math.min(dt, 0.05); frame++;
-  if (mode === 'menu') {
-    menuT += dt; rig.position.set(0, 0, 0); rig.quaternion.identity();
-    camera.position.set(Math.sin(menuT * 0.1) * 90, 55, Math.cos(menuT * 0.1) * 90); camera.lookAt(0, 30, 0);
-    sky.position.copy(camera.position); updateCityLOD(camera.position.x, camera.position.z); streetUpdate(dt, 0, 0); updateSun(0, 0, 0);
-    draw(); return;
-  }
-  if (GH.paused) {   // pause menu (js/gameplay/ui.js): world frozen, hands still tracked so the VR wrist menu works
-    camera.getWorldPosition(camWorld); camera.getWorldDirection(camFwd);
-    if (mode === 'vr') { placeVRHands(); for (const hd of hands) { hd.mesh.position.copy(hd.pos); hd.mesh.quaternion.copy(hd.q); } }
-    if (GH.update) GH.update(dt, 0); draw(); return;
-  }
-  gameTime += dt; popBudget = 3;
-  nearT -= dt; if (nearT <= 0) { nearT = 0.25; refreshNearB(); }
-  camera.getWorldPosition(camWorld); camera.getWorldDirection(camFwd);
-  updateChest();
-  if (mode === 'vr') readVR(dt); else readDesktop(dt);
-  handActions();
-  let simDt = dt * (GH.timeScale ?? 1);   // < 1 during the mission-complete slow-mo
-  if (hitStop > 0) { hitStop -= dt; simDt = dt * 0.04; }
-  const steps = Math.max(1, Math.ceil(simDt / (1 / 120))), h = simDt / steps;
-  for (let s = 0; s < steps; s++) { updatePlayer(h); for (const e of enemies) updateEnemy(e, h); updateShots(h); }
-  separateEnemies();
-  // rig follows the physics body
-  if (mode === 'vr') { _v1.set(camera.position.x, 0, camera.position.z).applyQuaternion(rig.quaternion); rig.position.set(P.p.x - _v1.x, P.p.y, P.p.z - _v1.z); prevHeadOff.copy(_v1); }
-  else { rig.position.copy(P.p); updateCameraDesktop(dt); }
-  rig.updateMatrixWorld(true);
-  camera.getWorldPosition(camWorld); camera.getWorldDirection(camFwd);
-  if (mode === 'vr') placeVRHands(); else placeDesktopHands();
-  updateChest();
-  for (const hd of hands) handCombat(hd, dt);
-  slamGesture();
-  bodyCombat();
-  if (GH.update) GH.update(dt, simDt);   // missions / crimes / progression
-  if (combo.count > 0) { combo.timer -= simDt; if (combo.timer <= 0) { combo.count = 0; combo.mult = 1; combo.dirty = true; } }
-  if (gameTime - P.lastHurt > 3) P.hp = Math.min(100, P.hp + 6 * dt);
-  streetUpdate(simDt, P.p.x, P.p.z); updateParticles(simDt); updatePopups(dt); updateVisuals(dt); updateHUD(dt);
-  if (GH.characters) GH.characters.update(simDt);   // criminals' animation (js/people/characters.js)
-  sky.position.copy(camWorld); updateCityLOD(camWorld.x, camWorld.z); updateSun(P.p.x, P.p.y, P.p.z);
-  draw();
-}
-let composer = null;
-if (Q.bloom) {
-  composer = new EffectComposer(renderer);
-  composer.addPass(new RenderPass(scene, camera));
-  composer.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.35, 0.5, 1.05));   // only lit lamps / glints
-  composer.addPass(new OutputPass());
-}
-function draw() { if (composer && !renderer.xr.isPresenting) composer.render(); else renderer.render(scene, camera); }
-renderer.setAnimationLoop(loop);
-addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); if (composer) composer.setSize(innerWidth, innerHeight); });
-
-// ---------------------------------------------------------------- start / menu
-function resetGame() {
-  P.p.set(0, 0, 0); P.v.set(0, 0, 0); P.hp = 100; P.zip = null; P.lunge = null; P.slamming = false; P.onWall = false;
-  combo.count = 0; combo.score = 0; combo.kos = 0; combo.best = 0; combo.dirty = true; gameTime = 0;
-  for (const h of hands) { h.web.active = false; h.velS.set(0, 0, 0); h.local.copy(REST[h.i]); h.anim = null; h.wasTracked = false; }
-  refreshNearB();
-  enemies.forEach((e, i) => spawnEnemy(e, i >= 8));
-  // a few thugs right at the start so a fight is close
-  for (let i = 0; i < 3; i++) { enemies[i].p.set(rand(-4, 4), 0, -10 - i * 3); }
-  if (GH.onReset) GH.onReset();   // js/gameplay takes over the enemy pool (missions / crimes)
-}
-function startDesktop() {
-  Sfx.init();
-  mode = 'desktop'; resetGame();
-  rig.quaternion.identity(); yaw = 0; pitch = 0.05; camera.fov = 75; camera.position.set(0, 1.6, 0);
-  for (const h of hands) h.mesh.scale.setScalar(0.75);
-  el('menu').style.display = 'none'; el('hud').style.display = 'block';
-  helpOn = true; helpT = 0; el('help').style.opacity = 1;
-  try { const r = renderer.domElement.requestPointerLock && renderer.domElement.requestPointerLock(); if (r && r.catch) r.catch(() => { }); } catch (err) { }
-}
-async function startVR() {
-  Sfx.init();
-  try {
-    camera.position.set(0, 1.6, 0); camera.quaternion.identity(); rig.position.set(0, 0, 0);
-    const session = await navigator.xr.requestSession('immersive-vr', { optionalFeatures: ['local-floor', 'bounded-floor'] });
-    renderer.xr.setFoveation(1);
-    await renderer.xr.setSession(session);
-    mode = 'vr'; resetGame(); headInit = false; headSkip = 2; rig.quaternion.identity(); edge.scale.set(1, 1, 1);
-    for (const h of hands) h.mesh.scale.setScalar(1);
-    el('menu').style.display = 'none'; el('hud').style.display = 'none'; wrist.m.visible = false;
-    session.addEventListener('end', () => { mode = 'menu'; el('menu').style.display = ''; wrist.m.visible = false; camera.fov = 75; camera.position.set(0, 1.6, 0); });
-  } catch (err) { el('vrNote').textContent = 'Could not start VR: ' + err.message; console.warn(err); }
-}
-el('deskBtn').addEventListener('click', startDesktop);
-// graphics quality: Low = 1k textures, Lambert, no shadows, nearer LOD / props, 0.85 VR resolution; Medium = PBR + 1k
-// textures + 1024 shadow map; High = 2k textures, 2048 shadows, more traffic / people, bloom on desktop
-el({ low: 'qLow', med: 'qMed', high: 'qHigh' }[QUALITY]).classList.add('on');
-for (const [id, q] of [['qHigh', 'high'], ['qMed', 'med'], ['qLow', 'low']]) el(id).addEventListener('click', () => {
-  if (q === QUALITY) return; try { localStorage.setItem('spideyQuality', q); } catch (e) { }
-  const u = new URL(location.href); u.searchParams.set('q', q); location.replace(u.href);
-});
-el('vrBtn').addEventListener('click', startVR);
-if (navigator.xr && navigator.xr.isSessionSupported) {
-  navigator.xr.isSessionSupported('immersive-vr').then(ok => {
-    el('vrBtn').disabled = !ok; el('vrBtn').textContent = ok ? 'Enter VR' : 'VR not available';
-    if (!ok) el('vrNote').textContent = 'Open this page in the Meta Quest Browser (needs https:// or localhost).';
-  }).catch(() => { el('vrBtn').textContent = 'VR not available'; });
-} else { el('vrBtn').textContent = 'VR not available'; el('vrNote').textContent = 'WebXR not found. On Quest, use the Meta Quest Browser over https:// or http://localhost.'; }
-
-// gameplay hooks for js/gameplay (missions, crimes, progression): read-only views of the game internals
-Object.defineProperties(GH, Object.getOwnPropertyDescriptors({   // (defineProperties keeps the getters live)
-  THREE, scene, camera, rig, renderer, T, P, MOVES, combo, enemies, hands, shots, flash, Sfx, People, Q, QUALITY, LOW, camWorld, camFwd, chest, rcN,
-  spawnEnemy, hitEnemy, hurtPlayer, releaseWeb, burst, ring, popup, raycastCity, insideBuilding, groundHeightAt, refreshNearB, el,
-  city: { N, PITCH, STREET, HALF, ROAD, CURB_H, bMinX, bMaxX, bMinZ, bMaxZ, bMinY, bH, get nB() { return nB; } },
-  get nearB() { return nearB; }, get gameTime() { return gameTime; }, get mode() { return mode; }, get crowd() { return crowd; },
-  get hitStop() { return hitStop; }, set hitStop(v) { hitStop = v; }, set shake(v) { shake = Math.max(shake, v); },
-  alarm(pos) { lastFightT = gameTime; lastFight.copy(pos); },   // pedestrians near pos flee for ~4 s
-}));
-if (GH.onCoreReady) GH.onCoreReady();
-// test / debug hooks
-window.__spidey = {
-  T, P, hands, enemies, combo, renderer, scene, camera, hitLog, get mode() { return mode; }, get fps() { return fps; }, get hitStop() { return hitStop; },
-  startDesktop, startVR, setLook(y, p) { yaw = y; pitch = p; }, teleport(x, y, z) { P.p.set(x, y, z); P.v.set(0, 0, 0); },
-  nearestEnemy() { let b = null, bd = 1e9; for (const e of enemies) if (e.alive && e.state !== 'dead') { const d = e.p.distanceTo(P.p); if (d < bd) { bd = d; b = e; } } return b ? { i: b.i, d: bd, p: b.p.toArray(), state: b.state, grounded: b.grounded, hp: b.hp } : null; },
-  lookAtEnemy(i) { const e = enemies[i]; const d = _v1.subVectors(e.center, _v2.set(P.p.x, P.p.y + 1.6, P.p.z)); yaw = Math.atan2(-d.x, -d.z); pitch = Math.atan2(d.y, Math.hypot(d.x, d.z)) - 0.1; },
-  get loading() { return !assetsLoaded || !peopleReady; }, get crowd() { return crowd; }, People, get quality() { return QUALITY; }, lodCounts: () => ({ far: lodMesh.count, near: detail.map(m => m ? m.count : -1) }), cars, peds, sigState, get worldT() { return worldT; },
-  simStreets(sec) { for (let t = 0; t < sec; t += 0.1) streetUpdate(0.1, P.p.x, P.p.z); },
-  setBloom(on) { if (!on) { window.__composer = window.__composer || composer; composer = null; } else if (window.__composer) composer = window.__composer; },
-  crossCentre(x, z) { return [Math.round((x + HALF) / PITCH) * PITCH - HALF, Math.round((z + HALF) / PITCH) * PITCH - HALF]; },
-  stoppedCar() { let b = null; for (const c of cars) if (c.alive && c.atRed && c.v < 0.2 && c.knock <= 0) { const d = Math.hypot(c.x - P.p.x, c.z - P.p.z); if (d > 8 && (!b || d < b.d)) b = { d, x: c.x, z: c.z, axis: c.axis, dir: c.dir, line: c.line, nextC: c.nextC }; } return b; },
-  buildings: () => nB, insideBuilding: (x, y, z) => insideBuilding(new V3(x, y, z)),
-  boxes: () => ({ n: nB, minX: bMinX, maxX: bMaxX, minZ: bMinZ, maxZ: bMaxZ, minY: bMinY, h: bH }),
+// ---------------------------------------------------------------- VR: thumbstick fly + snap turn + A/B to hop between viewpoints
+const vrBtn = document.getElementById('vr');
+if (navigator.xr) navigator.xr.isSessionSupported('immersive-vr').then(ok => { if (ok) vrBtn.style.display = 'block'; }).catch(() => {});
+vrBtn.onclick = async () => {
+  const session = await navigator.xr.requestSession('immersive-vr', { optionalFeatures: ['local-floor'] });
+  renderer.xr.setFoveation?.(1);
+  await renderer.xr.setSession(session);
+  setView('rooftop');
+  session.addEventListener('end', () => { camera.position.set(0, 0, 0); setView(currentView); });
 };
+const padPrev = {}; let turnLatch = false;
+const headPos = new THREE.Vector3(), tmp = new THREE.Vector3();
+function vrInput(dt) {
+  const session = renderer.xr.getSession(); if (!session) return;
+  let lx = 0, ly = 0, rx = 0, ry = 0, boost = false;
+  for (const src of session.inputSources) {
+    const gp = src.gamepad; if (!gp) continue;
+    const ax = gp.axes.length >= 4 ? [gp.axes[2], gp.axes[3]] : [gp.axes[0] || 0, gp.axes[1] || 0];
+    if (src.handedness === 'left') { lx = ax[0]; ly = ax[1]; } else { rx = ax[0]; ry = ax[1]; }
+    if (gp.buttons[1]?.pressed || gp.buttons[0]?.pressed) boost = true;
+    if (src.handedness === 'right') {
+      const a = !!gp.buttons[4]?.pressed, b = !!gp.buttons[5]?.pressed;
+      if (a && !padPrev.a) setView(VIEW_NAMES[(viewIdx + 1) % VIEW_NAMES.length]);
+      if (b && !padPrev.b) setView(VIEW_NAMES[(viewIdx - 1 + VIEW_NAMES.length) % VIEW_NAMES.length]);
+      padPrev.a = a; padPrev.b = b;
+    }
+  }
+  const dz = v => Math.abs(v) < 0.15 ? 0 : v;
+  lx = dz(lx); ly = dz(ly); rx = dz(rx); ry = dz(ry);
+  const xrCam = renderer.xr.getCamera(); xrCam.getWorldPosition(headPos);
+  const fwd = tmp.set(0, 0, -1).applyQuaternion(xrCam.getWorldQuaternion(new THREE.Quaternion())); fwd.y = 0; fwd.normalize();
+  const right = new THREE.Vector3(-fwd.z, 0, fwd.x);
+  const sp = (boost ? 220 : 35) * dt;
+  rig.position.addScaledVector(fwd, -ly * sp).addScaledVector(right, lx * sp);
+  rig.position.y = Math.max(0, rig.position.y - ry * sp);
+  if (Math.abs(rx) > 0.7 && !turnLatch) { // snap turn about the head
+    const a = -Math.sign(rx) * Math.PI / 6; turnLatch = true;
+    const off = headPos.clone().sub(rig.position); off.applyAxisAngle(new THREE.Vector3(0, 1, 0), a);
+    rig.rotation.y += a; rig.position.copy(headPos).sub(off); rig.position.y = Math.max(0, rig.position.y);
+  } else if (Math.abs(rx) < 0.3) turnLatch = false;
+}
+
+// ---------------------------------------------------------------- loop + HUD
+const params = new URLSearchParams(location.search);
+const hud = document.getElementById('hud');
+if (params.get('hud') === '0') hud.style.display = 'none';
+setView(params.get('view') || 'aerial');
+let lastT = performance.now(), hudT = 0;
+const fwdV = new THREE.Vector3(), rightV = new THREE.Vector3(), camW = new THREE.Vector3();
+renderer.setAnimationLoop(() => {
+  const now = performance.now(), dt = Math.min((now - lastT) / 1000, 0.1); lastT = now;
+  // fog opens up with altitude so the aerial review views stay readable; street level keeps the hazy horizon
+  const alt = Math.max(0, camera.getWorldPosition(camW).y);
+  scene.fog.near = 900 + alt * 0.9; scene.fog.far = 5200 + alt * 1.6;
+  if (renderer.xr.isPresenting) vrInput(dt);
+  else {
+    camera.rotation.set(pitch, yaw, 0);
+    const sp = (keys.has('ShiftLeft') || keys.has('ShiftRight') ? 300 : 45) * dt;
+    camera.getWorldDirection(fwdV); rightV.set(-fwdV.z, 0, fwdV.x).normalize();
+    if (keys.has('KeyW')) rig.position.addScaledVector(fwdV, sp);
+    if (keys.has('KeyS')) rig.position.addScaledVector(fwdV, -sp);
+    if (keys.has('KeyD')) rig.position.addScaledVector(rightV, sp);
+    if (keys.has('KeyA')) rig.position.addScaledVector(rightV, -sp);
+    if (keys.has('KeyE')) rig.position.y += sp;
+    if (keys.has('KeyQ')) rig.position.y -= sp;
+    rig.position.y = Math.max(0.5, rig.position.y);
+  }
+  renderer.render(scene, camera);
+  if ((hudT += dt) > 0.25 && hud.style.display !== 'none') {
+    hudT = 0; const p = rig.position;
+    hud.textContent = `City layout blockout (no swinging yet)\nclick: mouse look   WASD: fly   Q/E: down/up   Shift: fast\n` +
+      `1-${VIEW_NAMES.length}: ${VIEW_NAMES.join(' ')}\nVR: left stick fly, right stick turn/up-down, grip/trigger fast, A/B next/prev view\n` +
+      `view: ${currentView}   pos ${p.x.toFixed(0)}, ${p.y.toFixed(0)}, ${p.z.toFixed(0)}   draw calls ${renderer.info.render.calls}`;
+  }
+});
+
+window.__city = { stats: { ...stats, boxes: boxes.length }, views: VIEW_NAMES, setView, renderer };
+window.__ready = true;
+console.log('city built', JSON.stringify(window.__city.stats));
 </script>
-<script type="module" src="./js/gameplay/index.js"></script>
 </body>
 </html>
