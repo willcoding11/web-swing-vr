@@ -20,10 +20,11 @@
 <script type="module">
 import * as THREE from 'three';
 
-// ---------------------------------------------------------------- seeded RNG
+// ---------------------------------------------------------------- seeded RNG (re-seeded on every rebuild)
 function mulberry32(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a);
   t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
-const rnd = mulberry32(20261214);
+const SEED = 20261214;
+let rnd = mulberry32(SEED);
 const R = (a, b) => a + (b - a) * rnd();
 const lerp = (a, b, t) => a + (b - a) * t;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -63,35 +64,21 @@ function offsetPoly(P, d) { // mitred outward offset
   return out;
 }
 
-// ---------------------------------------------------------------- street grid (1 unit = 1 m everywhere)
-// Untangled-style fine grid: blocks ~100-120 m E-W x 60-80 m N-S, avenues (N-S) 25-30 m kerb to kerb,
-// side streets (E-W) 16-20 m, one 40 m central boulevard and one 30 m crosstown street.
-const xsLines = []; // [x0,x1] of each block column
-const zsLines = [];
-let BLVD_X = 0, CROSS_Z = 0;
-{
-  let x = -1330, i = 0;
-  while (x < 1340) {
-    const w = R(100, 120); xsLines.push([x, x + w]); x += w;
-    let sw = [25, 28, 30][i % 3];
-    if (!BLVD_X && x > 440) { sw = 40; BLVD_X = x + 20; } // central boulevard
-    x += sw; i++;
-  }
-  let z = -920; i = 0;
-  while (z < 850) {
-    const d = R(60, 80); zsLines.push([z, z + d]); z += d;
-    let sw = [16, 18, 20][i % 3];
-    if (!CROSS_Z && z > 120) { sw = 30; CROSS_Z = z + 15; } // crosstown street
-    z += sw; i++;
-  }
-}
-const nearestIdx = (v, L) => { let bi = -1, bd = 1e9; L.forEach((c, i) => { const d = v < c[0] ? c[0] - v : v > c[1] ? v - c[1] : 0; if (d < bd) { bd = d; bi = i; } }); return bi; };
-const colAt = x => nearestIdx(x, xsLines);
-const rowAt = z => nearestIdx(z, zsLines);
-const streetEastOf = x => { const i = colAt(x); return i < xsLines.length - 1 ? (xsLines[i][1] + xsLines[i + 1][0]) / 2 : x; };
+// ---------------------------------------------------------------- layout presets (switch live: P key, left X button, ?layout=a|b|c)
+// All widths are kerb to kerb in metres. Avenues run N-S, side streets E-W. aves/sides cycle per street.
+const PRESETS = {
+  a: { key: 'a', name: 'Open',   // round-3 spacing, but taller buildings
+       blockW: [150, 220], blockD: [90, 110], aves: [44, 48, 54], sides: [30, 36, 44], blvd: 64, cross: 44, diagHW: 29 },
+  b: { key: 'b', name: 'Middle', // default: Untangled-ish, height grouped into neighbourhoods
+       blockW: [132, 148], blockD: [78, 92], aves: [35, 38, 40], sides: [22, 24, 26], blvd: 50, cross: 36, diagHW: 22, zoned: true, minCellW: 18 },
+  c: { key: 'c', name: 'Dense',  // round 4 unchanged
+       blockW: [100, 120], blockD: [60, 80], aves: [25, 28, 30], sides: [16, 18, 20], blvd: 40, cross: 30, diagHW: 17 },
+};
+const PRESET_KEYS = Object.keys(PRESETS);
 
-// diagonal boulevard through the west section (34 m)
-const DIAG_A = new THREE.Vector2(-1190, 720), DIAG_B = new THREE.Vector2(150, -335), DIAG_HW = 17;
+// diagonal boulevard through the west section (width per preset)
+const DIAG_A = new THREE.Vector2(-1190, 720), DIAG_B = new THREE.Vector2(150, -335);
+let DIAG_HW = 17;
 function diagDist(x, z) {
   const ab = DIAG_B.clone().sub(DIAG_A), ap = new THREE.Vector2(x, z).sub(DIAG_A);
   const t = ap.dot(ab) / ab.lengthSq(); const nrm = new THREE.Vector2(-ab.y, ab.x).normalize();
@@ -104,19 +91,23 @@ function rectHitsDiag(x0, z0, x1, z1, pad = 0) {
   return !(mn > hw || mx < -hw);
 }
 
-// ---------------------------------------------------------------- height field (districts)
+// ---------------------------------------------------------------- height fields (districts)
 const gauss = (x, z, cx, cz, r) => Math.exp(-((x - cx) ** 2 + (z - cz) ** 2) / (r * r));
-function tall(x, z) {
+function tall(x, z) { // presets A and C: smooth district field, floor 0.45
   return clamp(Math.max(
     1.0 * gauss(x, z, 520, -580, 460),   // downtown (central north)
     0.9 * gauss(x, z, 1190, -380, 300),  // NE block cluster
     0.72 * gauss(x, z, -560, 120, 420),  // west midtown around the diagonal
     0.65 * gauss(x, z, 560, 300, 320),   // south-central
-    0.45) + 0.08 * Math.sin(x * 0.011) * Math.cos(z * 0.013), 0, 1); // floor 0.45: no low-rise district any more
+    0.45) + 0.08 * Math.sin(x * 0.011) * Math.cos(z * 0.013), 0, 1);
+}
+// preset B: >= 0.6 is downtown (the central tongue + the NE block), below that midtown, rising toward downtown
+function fieldB(x, z) {
+  return Math.max(gauss(x, z, 540, -590, 430), 0.92 * gauss(x, z, 1190, -420, 270), 0.5 * gauss(x, z, 560, 300, 320));
 }
 
 // ---------------------------------------------------------------- box instance list
-const boxes = []; // {x,y,z,w,h,d,c:Color,ry}
+let boxes = []; // {x,y,z,w,h,d,c:Color,ry}
 const C = h => new THREE.Color(h);
 function box(x, y, z, w, h, d, col, ry = 0) { boxes.push({ x, y, z, w, h, d, c: col instanceof THREE.Color ? col : C(col), ry }); }
 
@@ -141,237 +132,327 @@ function tower(cx, cz, w, d, h, col, opts = {}) {
   if (opts.spire) box(cx, h, cz, 4, opts.spire, 4, '#d8dde2');
 }
 
-// ---------------------------------------------------------------- blocks
-const stats = { blocks: 0, buildings: 0, towers: 0, t300: 0, supertall: 0, parks: 0 };
 const SIDEWALK = 4;
-const cells = []; // {i,j,x0,x1,z0,z1,kind}
-function fitRect(x0, z0, x1, z1) {
-  // trim the side(s) that poke out of the shoreline (keeps 14 m of quay road along the water)
-  const m = 14, ok = (x, z) => inPoly(x, z, ISLAND);
-  for (let it = 0; it < 60; it++) {
-    const nw = ok(x0 - m, z0 - m), ne = ok(x1 + m, z0 - m), sw = ok(x0 - m, z1 + m), se = ok(x1 + m, z1 + m);
-    if (nw && ne && sw && se) return [x0, z0, x1, z1];
-    let moved = false;
-    if (!nw && !sw) { x0 += 5; moved = true; } if (!ne && !se) { x1 -= 5; moved = true; }
-    if (!nw && !ne) { z0 += 5; moved = true; } if (!sw && !se) { z1 -= 5; moved = true; }
-    if (!moved) { // single corner out (slanted shore or inlet): trim the cheaper axis
-      const cx = !nw || !sw ? 'x0' : 'x1', cz = !nw || !ne ? 'z0' : 'z1';
-      if ((x1 - x0) / (z1 - z0) > 1.6) { if (cx === 'x0') x0 += 5; else x1 -= 5; } else { if (cz === 'z0') z0 += 5; else z1 -= 5; }
-    }
-    if (x1 - x0 < 30 || z1 - z0 < 20) return null;
-  }
-  return null;
-}
-for (let i = 0; i < xsLines.length; i++) for (let j = 0; j < zsLines.length; j++) {
-  const [x0, x1] = xsLines[i], [z0, z1] = zsLines[j];
-  if (!inPoly((x0 + x1) / 2, (z0 + z1) / 2, ISLAND) && !inPoly(x0, z0, ISLAND) && !inPoly(x1, z1, ISLAND) && !inPoly(x1, z0, ISLAND) && !inPoly(x0, z1, ISLAND)) continue;
-  const r = fitRect(x0, z0, x1, z1); if (!r) continue;
-  cells.push({ i, j, x0: r[0], z0: r[1], x1: r[2], z1: r[3], kind: 'city', shore: r[0] !== x0 || r[1] !== z0 || r[2] !== x1 || r[3] !== z1 });
-}
-const cellAt = (x, z) => { let best = null, bd = 1e9;
-  for (const c of cells) {
-    if (c.kind !== 'city' || rectHitsDiag(c.x0, c.z0, c.x1, c.z1, 4)) continue;
-    const d = Math.hypot((c.x0 + c.x1) / 2 - x, (c.z0 + c.z1) / 2 - z); if (d < bd) { bd = d; best = c; }
-  }
-  return best; };
-
-// parks: big park (rect of cells incl. the streets inside), linear park, pockets, plazas
-const parks = [];
-function parkRange(xa, za, xb, zb, kind = 'park') {
-  const ia = colAt(xa), ib = colAt(xb), ja = rowAt(za), jb = rowAt(zb);
-  let r = null;
-  for (const c of cells) if (c.i >= ia && c.i <= ib && c.j >= ja && c.j <= jb) {
-    c.kind = kind; r = r ? [Math.min(r[0], c.x0), Math.min(r[1], c.z0), Math.max(r[2], c.x1), Math.max(r[3], c.z1)] : [c.x0, c.z0, c.x1, c.z1];
-  }
-  if (r) parks.push({ r, kind });
-  return r;
-}
-const BIG_PARK = parkRange(-820, -120, -580, 70);           // the big park in the west section (~3 x 3 blocks)
-const LIN_PARK = parkRange(-130, -20, -130, 400);           // one-block-wide linear park along an avenue
-parkRange(1150, -120, 1150, -120);                          // east pocket park at tower feet
-parkRange(330, -420, 330, -420, 'plaza');                   // downtown plaza under LowCorp
-parkRange(640, 360, 640, 360, 'plaza');                     // south plaza by the needle
-{ // a few pocket parks outside the downtown core
-  const cand = cells.filter(c => c.kind === 'city' && !c.shore && tall((c.x0 + c.x1) / 2, (c.z0 + c.z1) / 2) < 0.6 && !rectHitsDiag(c.x0, c.z0, c.x1, c.z1, 4));
-  for (let k = 0; k < 4 && cand.length; k++) { const c = cand.splice(Math.floor(rnd() * cand.length), 1)[0]; c.kind = 'park'; parks.push({ r: [c.x0, c.z0, c.x1, c.z1], kind: 'park' }); }
-}
-const nearPark = (x, z) => parks.some(p => x > p.r[0] - 90 && x < p.r[2] + 90 && z > p.r[1] - 70 && z < p.r[3] + 70);
-
-// hand-placed landmark supertalls (replace their block's generated lots); sizes clamp to the block, a podium fills the rest
-const inner = c => ({ w: c.x1 - c.x0 - 2 * SIDEWALK, d: c.z1 - c.z0 - 2 * SIDEWALK, cx: (c.x0 + c.x1) / 2, cz: (c.z0 + c.z1) / 2 });
-function podium(c) { const q = inner(c), h = R(18, 36); box(q.cx, 0, q.cz, q.w, h, q.d, bldColor(h)); }
-const LANDMARKS = [
-  { name: 'LowCorp twin towers', at: [430, -640], build: c => { const q = inner(c), w = Math.min(40, q.w / 2 - 8), d = Math.min(40, q.d - 4);
-      podium(c);
-      tower(c.x0 + SIDEWALK + w / 2 + 2, q.cz, w, d, 600, C('#5f7489'), { spire: 40, t1: 0.7, t2: 0.9 });
-      tower(c.x1 - SIDEWALK - w / 2 - 2, q.cz, w, d, 585, C('#5f7489'), { spire: 40, t1: 0.7, t2: 0.9 }); } },
-  { name: 'Ball spire', at: [660, -300], build: c => { const q = inner(c);
-      podium(c); tower(q.cx, q.cz, Math.min(62, q.w - 4), Math.min(52, q.d - 4), 540, C('#8b98a6'), { t1: 0.45, t2: 0.75 });
-      box(q.cx, 540, q.cz, 5, 40, 5, '#d8dde2'); box(q.cx, 572, q.cz, 22, 22, 22, '#e8e4da'); } },
-  { name: 'Needle', at: [540, 420], build: c => { const q = inner(c);
-      box(q.cx, 0, q.cz, q.w, 30, q.d, '#a99886'); tower(q.cx, q.cz, Math.min(44, q.d - 4), Math.min(44, q.d - 4), 500, C('#c9c2b0'), { spire: 80, t1: 0.62, t2: 0.86 }); } },
-  { name: 'NE crown', at: [1190, -470], build: c => { const q = inner(c);
-      podium(c); tower(q.cx, q.cz, Math.min(100, q.w - 4), Math.min(58, q.d - 4), 560, C('#6d8297'), { t1: 0.72, t2: 0.92 }); } },
-  { name: 'Diagonal tower', at: [-520, 320], build: c => { const q = inner(c);
-      podium(c); tower(q.cx, q.cz, Math.min(56, q.w - 4), Math.min(56, q.d - 4), 470, C('#9aa8b4'), { spire: 30 }); } },
-  { name: 'Boulevard tower', at: [400, -120], build: c => { const q = inner(c), w = Math.min(60, q.w - 4);
-      podium(c); tower(c.x1 - SIDEWALK - w / 2 - 2, q.cz, w, Math.min(66, q.d - 4), 480, C('#7f93a6')); } },
-  { name: 'East slab', at: [960, -150], build: c => { const q = inner(c);
-      podium(c); tower(q.cx, q.cz, q.w - 6, Math.min(44, q.d - 4), 420, C('#8a9eb0'), { t1: 0.8, t2: 0.93 }); } },
-  { name: 'Shore tower', at: [-840, -260], build: c => { const q = inner(c);
-      podium(c); tower(q.cx, q.cz, Math.min(54, q.w - 4), Math.min(54, q.d - 4), 440, C('#a3aeb8')); } },
-];
-for (const L of LANDMARKS) { const c = cellAt(L.at[0], L.at[1]); if (c && c.kind === 'city') { c.kind = 'landmark'; c.landmark = L; } else console.warn('landmark cell missing', L.name); }
-
-// lot heights (m): most lots 80-250, plenty of 300-500 towers everywhere, some low infill for variety
-const lotHs = [];
-function lotHeight(t, np, lowBlock) {
-  if (lowBlock) return R(24, 60);
-  const r = rnd();
-  if (r < 0.06 + 0.14 * t + (np ? 0.12 : 0)) return R(300, 360 + 140 * t);
-  if (r > 0.91) return R(28, 70);
-  return R(80, 140 + 110 * t);
-}
-function building(lx0, lz0, lx1, lz1, h, faceZ) {
-  const lw = lx1 - lx0, ld = lz1 - lz0, cx = (lx0 + lx1) / 2, cz = (lz0 + lz1) / 2, col = bldColor(h);
-  lotHs.push(h); stats.buildings++;
-  if (h >= 300) stats.t300++;
-  if (h >= 260 && lw > 22) { // slender tower on a full-lot podium, pushed to the street face so the street wall stays tall
-    const pod = R(16, 42); box(cx, 0, cz, lw, pod, ld, bldColor(pod));
-    const tw = Math.max(18, lw - R(2, 8)), td = Math.max(18, Math.min(ld - R(2, 8), R(28, 58)));
-    const tz = faceZ < 0 ? lz0 + td / 2 + 1 : faceZ > 0 ? lz1 - td / 2 - 1 : cz;
-    tower(cx, tz, tw, td, h, col, rnd() < 0.15 ? { spire: R(15, 40) } : {}); stats.towers++;
-    return;
-  }
-  const r = rnd();
-  if (r < 0.45 || h < 45) box(cx, 0, cz, lw, h, ld, col);                       // plain slab to the sidewalk
-  else if (r < 0.8) { const b = h * R(0.6, 0.82), k = R(0.65, 0.85);            // one setback
-    box(cx, 0, cz, lw, b, ld, col); box(cx, b, cz, lw * k, h - b, ld * k, col.clone().offsetHSL(0, 0, 0.03)); }
-  else tower(cx, cz, lw, ld, h, col, { t1: R(0.4, 0.6), t2: R(0.72, 0.88) });   // two setbacks
-}
-
 const SIDEWALK_COL = C('#8e9094'), PARK_COL = C('#5e9c4c'), PLAZA_COL = C('#b6b2a8');
-const cellIdx = new Map(cells.map(c => [c.i * 1000 + c.j, c]));
-for (const c of cells) {
-  const W = c.x1 - c.x0, D = c.z1 - c.z0, cx = (c.x0 + c.x1) / 2, cz = (c.z0 + c.z1) / 2;
-  stats.blocks++;
-  if (c.kind === 'park' || c.kind === 'plaza') continue; // drawn as park rects below
-  box(cx, 0, cz, W, 0.3, D, SIDEWALK_COL);
-  if (c.kind === 'landmark') { c.landmark.build(c); stats.supertall++; continue; }
-  const t = tall(cx, cz), np = nearPark(cx, cz);
-  const ix0 = c.x0 + SIDEWALK, ix1 = c.x1 - SIDEWALK, iz0 = c.z0 + SIDEWALK, iz1 = c.z1 - SIDEWALK;
-  if (rectHitsDiag(c.x0, c.z0, c.x1, c.z1, 4)) {
-    // blocks the diagonal cuts get ~22 m lots so the buildings step along the diagonal (flatiron-ish wedges)
-    const nx = Math.max(2, Math.round((ix1 - ix0) / 22)), nz = Math.max(2, Math.round((iz1 - iz0) / 22)), lots = [];
+
+// ---------------------------------------------------------------- the generator: builds the whole box list for one preset
+function generate(P) {
+  rnd = mulberry32(SEED); boxes = []; DIAG_HW = P.diagHW;
+  const stats = { layout: P.key, blocks: 0, buildings: 0, towers: 0, t300: 0, supertall: 0, parks: 0 };
+
+  // street grid (1 unit = 1 m)
+  const xsLines = [], zsLines = []; // [x0,x1] of each block column / [z0,z1] of each block row
+  let BLVD_X = 0, CROSS_Z = 0;
+  {
+    let x = -1330, i = 0;
+    while (x < 1340) {
+      const w = R(...P.blockW); xsLines.push([x, x + w]); x += w;
+      let sw = P.aves[i % 3];
+      if (!BLVD_X && x > 440) { sw = P.blvd; BLVD_X = x + sw / 2; } // central boulevard
+      x += sw; i++;
+    }
+    let z = -920; i = 0;
+    while (z < 850) {
+      const d = R(...P.blockD); zsLines.push([z, z + d]); z += d;
+      let sw = P.sides[i % 3];
+      if (!CROSS_Z && z > 120) { sw = P.cross; CROSS_Z = z + sw / 2; } // crosstown street
+      z += sw; i++;
+    }
+  }
+  const nearestIdx = (v, L) => { let bi = -1, bd = 1e9; L.forEach((c, i) => { const d = v < c[0] ? c[0] - v : v > c[1] ? v - c[1] : 0; if (d < bd) { bd = d; bi = i; } }); return bi; };
+  const colAt = x => nearestIdx(x, xsLines);
+  const rowAt = z => nearestIdx(z, zsLines);
+  const streetEastOf = x => { const i = colAt(x); return i < xsLines.length - 1 ? (xsLines[i][1] + xsLines[i + 1][0]) / 2 : x; };
+  const field = P.zoned ? fieldB : tall;
+
+  // blocks
+  const cells = []; // {i,j,x0,x1,z0,z1,kind}
+  function fitRect(x0, z0, x1, z1) {
+    // trim the side(s) that poke out of the shoreline (keeps 14 m of quay road along the water)
+    const m = 14, ok = (x, z) => inPoly(x, z, ISLAND);
+    for (let it = 0; it < 60; it++) {
+      const nw = ok(x0 - m, z0 - m), ne = ok(x1 + m, z0 - m), sw = ok(x0 - m, z1 + m), se = ok(x1 + m, z1 + m);
+      if (nw && ne && sw && se) return [x0, z0, x1, z1];
+      let moved = false;
+      if (!nw && !sw) { x0 += 5; moved = true; } if (!ne && !se) { x1 -= 5; moved = true; }
+      if (!nw && !ne) { z0 += 5; moved = true; } if (!sw && !se) { z1 -= 5; moved = true; }
+      if (!moved) { // single corner out (slanted shore or inlet): trim the cheaper axis
+        const cx = !nw || !sw ? 'x0' : 'x1', cz = !nw || !ne ? 'z0' : 'z1';
+        if ((x1 - x0) / (z1 - z0) > 1.6) { if (cx === 'x0') x0 += 5; else x1 -= 5; } else { if (cz === 'z0') z0 += 5; else z1 -= 5; }
+      }
+      if (x1 - x0 < (P.minCellW ?? 30) || z1 - z0 < 20) return null; // B keeps thin shore slivers so quays are not 80 m wide
+    }
+    return null;
+  }
+  for (let i = 0; i < xsLines.length; i++) for (let j = 0; j < zsLines.length; j++) {
+    const [x0, x1] = xsLines[i], [z0, z1] = zsLines[j];
+    if (!inPoly((x0 + x1) / 2, (z0 + z1) / 2, ISLAND) && !inPoly(x0, z0, ISLAND) && !inPoly(x1, z1, ISLAND) && !inPoly(x1, z0, ISLAND) && !inPoly(x0, z1, ISLAND)) continue;
+    const r = fitRect(x0, z0, x1, z1); if (!r) continue;
+    cells.push({ i, j, x0: r[0], z0: r[1], x1: r[2], z1: r[3], kind: 'city', shore: r[0] !== x0 || r[1] !== z0 || r[2] !== x1 || r[3] !== z1 });
+  }
+  const cellAt = (x, z) => { let best = null, bd = 1e9;
+    for (const c of cells) {
+      if (c.kind !== 'city' || rectHitsDiag(c.x0, c.z0, c.x1, c.z1, 4)) continue;
+      const d = Math.hypot((c.x0 + c.x1) / 2 - x, (c.z0 + c.z1) / 2 - z); if (d < bd) { bd = d; best = c; }
+    }
+    return best; };
+
+  // parks: big park (rect of cells incl. the streets inside), linear park, pockets, plazas
+  const parks = [];
+  function parkRange(xa, za, xb, zb, kind = 'park') {
+    const ia = colAt(xa), ib = colAt(xb), ja = rowAt(za), jb = rowAt(zb);
+    let r = null;
+    for (const c of cells) if (c.i >= ia && c.i <= ib && c.j >= ja && c.j <= jb && c.kind === 'city') {
+      c.kind = kind; r = r ? [Math.min(r[0], c.x0), Math.min(r[1], c.z0), Math.max(r[2], c.x1), Math.max(r[3], c.z1)] : [c.x0, c.z0, c.x1, c.z1];
+    }
+    if (r) parks.push({ r, kind });
+    return r;
+  }
+  const BIG_PARK = parkRange(-820, -120, -580, 70);           // the big park in the west section (~3 x 3 blocks)
+  const LIN_PARK = parkRange(-130, -20, -130, 400);           // one-block-wide linear park along an avenue
+  parkRange(1150, -120, 1150, -120);                          // east pocket park at tower feet
+  if (P.zoned) { // B: wider plazas and open space between the clusters so the city breathes
+    parkRange(250, -420, 400, -420, 'plaza');                 // downtown plaza under LowCorp, two blocks wide
+    parkRange(640, 360, 640, 360, 'plaza');                   // south plaza by the needle
+    parkRange(170, 30, 330, 30, 'plaza');                     // civic square between downtown and the south
+    parkRange(-330, -250, -330, -150, 'park');                // green between the west section and the centre
+    parkRange(880, -60, 880, -60, 'plaza');                   // east plaza between the east slab and the shore
+    parkRange(-760, 480, -620, 480, 'park');                  // south-west green on the far side of the diagonal
+  } else {
+    parkRange(330, -420, 330, -420, 'plaza');                 // downtown plaza under LowCorp
+    parkRange(640, 360, 640, 360, 'plaza');                   // south plaza by the needle
+  }
+  { // a few pocket parks outside the downtown core
+    const cand = cells.filter(c => c.kind === 'city' && !c.shore && field((c.x0 + c.x1) / 2, (c.z0 + c.z1) / 2) < (P.zoned ? 0.45 : 0.6) && !rectHitsDiag(c.x0, c.z0, c.x1, c.z1, 4));
+    for (let k = 0; k < (P.zoned ? 3 : 4) && cand.length; k++) { const c = cand.splice(Math.floor(rnd() * cand.length), 1)[0]; c.kind = 'park'; parks.push({ r: [c.x0, c.z0, c.x1, c.z1], kind: 'park' }); }
+  }
+  const nearPark = (x, z) => parks.some(p => x > p.r[0] - 90 && x < p.r[2] + 90 && z > p.r[1] - 70 && z < p.r[3] + 70);
+
+  // hand-placed landmark supertalls (replace their block's generated lots); sizes clamp to the block, a podium fills the rest
+  const inner = c => ({ w: c.x1 - c.x0 - 2 * SIDEWALK, d: c.z1 - c.z0 - 2 * SIDEWALK, cx: (c.x0 + c.x1) / 2, cz: (c.z0 + c.z1) / 2 });
+  function podium(c) { const q = inner(c), h = R(18, 36); box(q.cx, 0, q.cz, q.w, h, q.d, bldColor(h)); }
+  const LANDMARKS = [
+    { name: 'LowCorp twin towers', at: [430, -640], build: c => { const q = inner(c), w = Math.min(40, q.w / 2 - 8), d = Math.min(40, q.d - 4);
+        podium(c);
+        tower(c.x0 + SIDEWALK + w / 2 + 2, q.cz, w, d, 600, C('#5f7489'), { spire: 40, t1: 0.7, t2: 0.9 });
+        tower(c.x1 - SIDEWALK - w / 2 - 2, q.cz, w, d, 585, C('#5f7489'), { spire: 40, t1: 0.7, t2: 0.9 }); } },
+    { name: 'Ball spire', at: [660, -300], build: c => { const q = inner(c);
+        podium(c); tower(q.cx, q.cz, Math.min(62, q.w - 4), Math.min(52, q.d - 4), 540, C('#8b98a6'), { t1: 0.45, t2: 0.75 });
+        box(q.cx, 540, q.cz, 5, 40, 5, '#d8dde2'); box(q.cx, 572, q.cz, 22, 22, 22, '#e8e4da'); } },
+    { name: 'Needle', at: [540, 420], build: c => { const q = inner(c);
+        box(q.cx, 0, q.cz, q.w, 30, q.d, '#a99886'); tower(q.cx, q.cz, Math.min(44, q.d - 4), Math.min(44, q.d - 4), 500, C('#c9c2b0'), { spire: 80, t1: 0.62, t2: 0.86 }); } },
+    { name: 'NE crown', at: [1190, -470], build: c => { const q = inner(c);
+        podium(c); tower(q.cx, q.cz, Math.min(100, q.w - 4), Math.min(58, q.d - 4), 560, C('#6d8297'), { t1: 0.72, t2: 0.92 }); } },
+    { name: 'Diagonal tower', at: [-520, 320], build: c => { const q = inner(c);
+        podium(c); tower(q.cx, q.cz, Math.min(56, q.w - 4), Math.min(56, q.d - 4), 470, C('#9aa8b4'), { spire: 30 }); } },
+    { name: 'Boulevard tower', at: [400, -120], build: c => { const q = inner(c), w = Math.min(60, q.w - 4);
+        podium(c); tower(c.x1 - SIDEWALK - w / 2 - 2, q.cz, w, Math.min(66, q.d - 4), 480, C('#7f93a6')); } },
+    { name: 'East slab', at: [960, -150], build: c => { const q = inner(c);
+        podium(c); tower(q.cx, q.cz, q.w - 6, Math.min(44, q.d - 4), 420, C('#8a9eb0'), { t1: 0.8, t2: 0.93 }); } },
+    { name: 'Shore tower', at: [-840, -260], build: c => { const q = inner(c);
+        podium(c); tower(q.cx, q.cz, Math.min(54, q.w - 4), Math.min(54, q.d - 4), 440, C('#a3aeb8')); } },
+  ];
+  for (const L of LANDMARKS) { const c = cellAt(L.at[0], L.at[1]); if (c && c.kind === 'city') { c.kind = 'landmark'; c.landmark = L; } else console.warn('landmark cell missing', L.name); }
+
+  // lot heights (m) for A and C (B is zoned per block below)
+  const lotHs = [];
+  function lotHeight(t, np, lowBlock) {
+    if (P.key === 'a') {  // open: mid/high-rise carpet 70-240 m, ~10-15% towers 240-460 m
+      if (lowBlock) return R(30, 60);
+      const r = rnd();
+      if (r < 0.05 + 0.13 * t + (np ? 0.08 : 0)) return R(240, 300 + 160 * t);
+      if (r > 0.9) return R(40, 80);
+      return R(70, 120 + 120 * t);
+    }
+    if (lowBlock) return R(24, 60);  // C: round 4 as it was
+    const r = rnd();
+    if (r < 0.06 + 0.14 * t + (np ? 0.12 : 0)) return R(300, 360 + 140 * t);
+    if (r > 0.91) return R(28, 70);
+    return R(80, 140 + 110 * t);
+  }
+  function building(lx0, lz0, lx1, lz1, h, faceZ) {
+    const lw = lx1 - lx0, ld = lz1 - lz0, cx = (lx0 + lx1) / 2, cz = (lz0 + lz1) / 2, col = bldColor(h);
+    lotHs.push(h); stats.buildings++;
+    if (h >= 300) stats.t300++;
+    if (h >= 260 && lw > 22) { // slender tower on a full-lot podium, pushed to the street face so the street wall stays tall
+      const pod = R(16, 42); box(cx, 0, cz, lw, pod, ld, bldColor(pod));
+      const tw = Math.max(18, lw - R(2, 8)), td = Math.max(18, Math.min(ld - R(2, 8), R(28, 58)));
+      const tz = faceZ < 0 ? lz0 + td / 2 + 1 : faceZ > 0 ? lz1 - td / 2 - 1 : cz;
+      tower(cx, tz, tw, td, h, col, rnd() < 0.15 ? { spire: R(15, 40) } : {}); stats.towers++;
+      return;
+    }
+    const r = rnd();
+    if (r < 0.45 || h < 45) box(cx, 0, cz, lw, h, ld, col);                       // plain slab to the sidewalk
+    else if (r < 0.8) { const b = h * R(0.6, 0.82), k = R(0.65, 0.85);            // one setback
+      box(cx, 0, cz, lw, b, ld, col); box(cx, b, cz, lw * k, h - b, ld * k, col.clone().offsetHSL(0, 0, 0.03)); }
+    else tower(cx, cz, lw, ld, h, col, { t1: R(0.4, 0.6), t2: R(0.72, 0.88) });   // two setbacks
+  }
+  // anchor rule thresholds per preset: [anchor present if >=, new anchor range, end-anchor range, open-space wall range]
+  const AN = P.key === 'a' ? { min: 140, any: [150, 240], end: [140, 220], wall: [140, 230], wedge: [80, 150], wa: [150, 240], wb: [140, 220] }
+    : P.zoned ? { min: 100, any: [110, 180], end: [100, 160], wedge: [100, 180], wa: [130, 210], wb: [110, 180] }
+    : { min: 150, any: [160, 260], end: [150, 240], wall: [150, 260], wedge: [90, 170], wa: [160, 260], wb: [150, 230] };
+  const zoneCount = { down: 0, mid: 0, edge: 0 };
+
+  const cellIdx = new Map(cells.map(c => [c.i * 1000 + c.j, c]));
+  for (const c of cells) {
+    const W = c.x1 - c.x0, D = c.z1 - c.z0, cx = (c.x0 + c.x1) / 2, cz = (c.z0 + c.z1) / 2;
+    stats.blocks++;
+    if (c.kind === 'park' || c.kind === 'plaza') continue; // drawn as park rects below
+    box(cx, 0, cz, W, 0.3, D, SIDEWALK_COL);
+    if (c.kind === 'landmark') { c.landmark.build(c); stats.supertall++; continue; }
+    const t = tall(cx, cz), np = nearPark(cx, cz);
+    const ix0 = c.x0 + SIDEWALK, ix1 = c.x1 - SIDEWALK, iz0 = c.z0 + SIDEWALK, iz1 = c.z1 - SIDEWALK;
+    if (rectHitsDiag(c.x0, c.z0, c.x1, c.z1, 4)) {
+      // blocks the diagonal cuts get ~22 m lots so the buildings step along the diagonal (flatiron-ish wedges)
+      const nx = Math.max(2, Math.round((ix1 - ix0) / 22)), nz = Math.max(2, Math.round((iz1 - iz0) / 22)), lots = [];
+      for (let a = 0; a < nx; a++) for (let b = 0; b < nz; b++) {
+        const l = [lerp(ix0, ix1, a / nx), lerp(iz0, iz1, b / nz), lerp(ix0, ix1, (a + 1) / nx), lerp(iz0, iz1, (b + 1) / nz)];
+        if (!rectHitsDiag(...l, 3)) lots.push(l);
+      }
+      if (!lots.length) continue;
+      const wedge = R(...AN.wedge), hs = lots.map(() => wedge * R(0.85, 1.15));
+      const side = l => diagDist((l[0] + l[2]) / 2, (l[1] + l[3]) / 2).d;
+      // anchors on each side of the diagonal: the lot furthest from it and the lot facing it
+      for (const sgn of [-1, 1]) {
+        const e = lots.map((l, k) => [k, side(l) * sgn]).filter(q => q[1] > 0).sort((p, q) => q[1] - p[1]);
+        if (e.length) { hs[e[0][0]] = R(...AN.wa); hs[e[e.length - 1][0]] = R(...AN.wb); }
+      }
+      lots.forEach((l, k) => { const col = bldColor(hs[k]); box((l[0] + l[2]) / 2, 0, (l[1] + l[3]) / 2, l[2] - l[0], hs[k], l[3] - l[1], col); lotHs.push(hs[k]); stats.buildings++; });
+      continue;
+    }
+    const built = (i, j) => { const n = cellIdx.get(i * 1000 + j); return n && n.kind !== 'park' && n.kind !== 'plaza'; };
+    const openN = !built(c.i, c.j - 1), openS = !built(c.i, c.j + 1), openW = !built(c.i - 1, c.j), openE = !built(c.i + 1, c.j);
+    // B neighbourhoods: a downtown cluster, midtown around it, and low 40-90 m edges on the lots facing water or parks
+    const f = P.zoned ? fieldB(cx, cz) : 0;
+    const zone = !P.zoned ? null : f >= 0.6 ? 'down' : 'mid';
+    const lowBlock = !P.zoned && !np && !c.shore && !(openN || openS || openW || openE) && t < 0.8 && rnd() < (P.key === 'a' ? 0.05 : 0.08);
+    const nx = Math.max(2, Math.round((ix1 - ix0) / R(28, 45))), nz = (iz1 - iz0 > 54 && rnd() < 0.55) ? 2 : 1;
+    const cutsX = [ix0]; for (let k = 1; k < nx; k++) cutsX.push(lerp(ix0, ix1, (k + R(-0.2, 0.2)) / nx)); cutsX.push(ix1);
+    const zoneHeight = () => { const r = rnd();
+      if (zone === 'down') return r < 0.72 ? R(250, 450) : R(150, 250);
+      return r < 0.06 ? R(210, 280) : r > 0.92 ? R(60, 95) : R(100, 140 + 100 * Math.min(1, f / 0.6)); };
+    const lots = [];
     for (let a = 0; a < nx; a++) for (let b = 0; b < nz; b++) {
-      const l = [lerp(ix0, ix1, a / nx), lerp(iz0, iz1, b / nz), lerp(ix0, ix1, (a + 1) / nx), lerp(iz0, iz1, (b + 1) / nz)];
-      if (!rectHitsDiag(...l, 3)) lots.push(l);
+      const gap = rnd() < 0.12 ? R(3, 6) : 0.5; // occasional alley
+      const lx0 = cutsX[a] + (a ? gap / 2 : 0), lx1 = cutsX[a + 1] - (a < nx - 1 ? gap / 2 : 0);
+      const lz0 = lerp(iz0, iz1, b / nz) + (b ? 0.25 : 0), lz1 = lerp(iz0, iz1, (b + 1) / nz) - (b < nz - 1 ? 0.25 : 0);
+      if (lx1 - lx0 < 12 || lz1 - lz0 < 12) continue;
+      const face = nz === 2 ? (b ? 1 : -1) : openN && !openS ? -1 : openS && !openN ? 1 : (rnd() < 0.5 ? -1 : 1);
+      lots.push({ r: [lx0, lz0, lx1, lz1], a, b, face, h: zone ? zoneHeight() : lotHeight(t, np, lowBlock) });
     }
     if (!lots.length) continue;
-    const wedge = R(90, 170), hs = lots.map(() => wedge * R(0.85, 1.15));
-    const side = l => diagDist((l[0] + l[2]) / 2, (l[1] + l[3]) / 2).d;
-    // anchors on each side of the diagonal: the lot furthest from it and the lot facing it
-    for (const sgn of [-1, 1]) {
-      const e = lots.map((l, k) => [k, side(l) * sgn]).filter(q => q[1] > 0).sort((p, q) => q[1] - p[1]);
-      if (e.length) { hs[e[0][0]] = R(160, 260); hs[e[e.length - 1][0]] = R(150, 230); }
+    if (zone === 'mid') { // lots facing water / a park / a plaza step down to 40-90 m; every third lot along a long
+      let edge = false;     // N/S edge stays a 100-140 m anchor so the quay and park-side streets still have something to swing from
+      for (const l of lots) {
+        const onN = openN && (nz === 1 || l.b === 0), onS = openS && (nz === 1 || l.b === nz - 1);
+        const onW = openW && l.a === 0, onE = openE && l.a === nx - 1;
+        if (!(onN || onS || onW || onE)) continue;
+        edge = true;
+        if (!onW && !onE && l.a % 3 === 1) { l.h = R(100, 140); continue; }
+        l.h = R(40, 90); l.low = true; stats.edgeLots = (stats.edgeLots || 0) + 1;
+      }
+      zoneCount[edge ? 'edge' : 'mid']++;
+      // anchors: at least one 100 m+ lot per block and one at each end that is not itself an open-space edge
+      const tl = lots.filter(l => !l.low);
+      if (tl.length && Math.max(...lots.map(l => l.h)) < AN.min) tl[Math.floor(rnd() * tl.length)].h = R(...AN.any);
+      for (const end of [0, nx - 1]) { const e = lots.filter(l => l.a === end && !l.low); if (e.length && Math.max(...e.map(l => l.h)) < AN.min) e[0].h = R(...AN.end); }
+    } else if (zone === 'down') zoneCount.down++;
+    else if (!lowBlock) { // every block carries at least one anchor, one near each end
+      if (Math.max(...lots.map(l => l.h)) < AN.min) lots[Math.floor(rnd() * lots.length)].h = R(...AN.any);
+      for (const end of [0, nx - 1]) { const e = lots.filter(l => l.a === end); if (e.length && Math.max(...e.map(l => l.h)) < AN.min) e[0].h = R(...AN.end); }
     }
-    lots.forEach((l, k) => { const col = bldColor(hs[k]); box((l[0] + l[2]) / 2, 0, (l[1] + l[3]) / 2, l[2] - l[0], hs[k], l[3] - l[1], col); lotHs.push(hs[k]); stats.buildings++; });
-    continue;
+    // A/C: blocks facing open space (shore quay, park, missing block) get a tall wall on that side, every other lot
+    if (AN.wall) for (const l of lots) {
+      const onN = openN && (nz === 1 || l.b === 0), onS = openS && (nz === 1 || l.b === nz - 1);
+      if (((onN || onS) && l.a % 2 === 0) || (openW && l.a === 0) || (openE && l.a === nx - 1)) l.h = Math.max(l.h, R(...AN.wall));
+    }
+    for (const l of lots) building(...l.r, l.h, l.face);
   }
-  const built = (i, j) => { const n = cellIdx.get(i * 1000 + j); return n && n.kind !== 'park' && n.kind !== 'plaza'; };
-  const openN = !built(c.i, c.j - 1), openS = !built(c.i, c.j + 1), openW = !built(c.i - 1, c.j), openE = !built(c.i + 1, c.j);
-  const lowBlock = !np && !c.shore && !(openN || openS || openW || openE) && t < 0.8 && rnd() < 0.08;
-  const nx = Math.max(2, Math.round((ix1 - ix0) / R(28, 45))), nz = (iz1 - iz0 > 54 && rnd() < 0.55) ? 2 : 1;
-  const cutsX = [ix0]; for (let k = 1; k < nx; k++) cutsX.push(lerp(ix0, ix1, (k + R(-0.2, 0.2)) / nx)); cutsX.push(ix1);
-  const lots = [];
-  for (let a = 0; a < nx; a++) for (let b = 0; b < nz; b++) {
-    const gap = rnd() < 0.12 ? R(3, 6) : 0.5; // occasional alley
-    const lx0 = cutsX[a] + (a ? gap / 2 : 0), lx1 = cutsX[a + 1] - (a < nx - 1 ? gap / 2 : 0);
-    const lz0 = lerp(iz0, iz1, b / nz) + (b ? 0.25 : 0), lz1 = lerp(iz0, iz1, (b + 1) / nz) - (b < nz - 1 ? 0.25 : 0);
-    if (lx1 - lx0 < 12 || lz1 - lz0 < 12) continue;
-    const face = nz === 2 ? (b ? 1 : -1) : openN && !openS ? -1 : openS && !openN ? 1 : (rnd() < 0.5 ? -1 : 1);
-    lots.push({ r: [lx0, lz0, lx1, lz1], a, b, face, h: lotHeight(t, np, lowBlock) });
+  for (const p of parks) { // park / plaza rect covers the streets inside it too
+    const [x0, z0, x1, z1] = p.r; box((x0 + x1) / 2, 0, (z0 + z1) / 2, x1 - x0, 0.5, z1 - z0, p.kind === 'park' ? PARK_COL : PLAZA_COL);
+    stats.parks++;
   }
-  if (!lots.length) continue;
-  if (!lowBlock) { // every block carries at least one 150 m+ anchor, one near each end
-    if (Math.max(...lots.map(l => l.h)) < 150) lots[Math.floor(rnd() * lots.length)].h = R(160, 260);
-    for (const end of [0, nx - 1]) { const e = lots.filter(l => l.a === end); if (e.length && Math.max(...e.map(l => l.h)) < 150) e[0].h = R(150, 240); }
+  { // height mix of all generated lots (landmarks excluded)
+    const n = lotHs.length, fr = (a, b) => +(lotHs.filter(h => h >= a && h < b).length / n).toFixed(3);
+    Object.assign(stats, { lots: n, lt100: fr(0, 100), h100_250: fr(100, 250), h250_300: fr(250, 300), h300_500: fr(300, 1000),
+      lt80: fr(0, 80), h80_250: fr(80, 250) });
+    if (P.zoned) stats.zones = zoneCount;
   }
-  // blocks facing open space (shore quay, park, missing block) get a tall wall on that side, every other lot
-  for (const l of lots) {
-    const onN = openN && (nz === 1 || l.b === 0), onS = openS && (nz === 1 || l.b === nz - 1);
-    if (((onN || onS) && l.a % 2 === 0) || (openW && l.a === 0) || (openE && l.a === nx - 1)) l.h = Math.max(l.h, R(150, 260));
-  }
-  for (const l of lots) building(...l.r, l.h, l.face);
-}
-for (const p of parks) { // park / plaza rect covers the streets inside it too
-  const [x0, z0, x1, z1] = p.r; box((x0 + x1) / 2, 0, (z0 + z1) / 2, x1 - x0, 0.5, z1 - z0, p.kind === 'park' ? PARK_COL : PLAZA_COL);
-  stats.parks++;
-}
-{ // height mix of all generated lots (landmarks excluded)
-  const n = lotHs.length, f = (a, b) => +(lotHs.filter(h => h >= a && h < b).length / n).toFixed(3);
-  Object.assign(stats, { lots: n, lt80: f(0, 80), h80_250: f(80, 250), h250_300: f(250, 300), h300_500: f(300, 1000) });
-}
 
-// "is there always something tall to swing from?": distance from every street point to the nearest 150 m+ footprint
-function anchorCheck(minH = 150, step = 6) {
-  const G = 100, grid = new Map(), key = (i, j) => i * 10007 + j;
-  for (const b of boxes) {
-    if (b.ry !== 0 || b.y + b.h < minH || b.w < 8 || !inPoly(b.x, b.z, ISLAND)) continue;
-    const r = [b.x - b.w / 2, b.z - b.d / 2, b.x + b.w / 2, b.z + b.d / 2];
-    for (let i = Math.floor(r[0] / G); i <= Math.floor(r[2] / G); i++) for (let j = Math.floor(r[1] / G); j <= Math.floor(r[3] / G); j++) {
-      const k = key(i, j); if (!grid.has(k)) grid.set(k, []); grid.get(k).push(r);
+  // "is there always something tall to swing from?": distance from every street point to the nearest minH+ footprint
+  function anchorCheck(minH = 150, step = 6) {
+    const G = 100, grid = new Map(), key = (i, j) => i * 10007 + j;
+    for (const b of boxes) {
+      if (b.ry !== 0 || b.y + b.h < minH || b.w < 8 || !inPoly(b.x, b.z, ISLAND)) continue;
+      const r = [b.x - b.w / 2, b.z - b.d / 2, b.x + b.w / 2, b.z + b.d / 2];
+      for (let i = Math.floor(r[0] / G); i <= Math.floor(r[2] / G); i++) for (let j = Math.floor(r[1] / G); j <= Math.floor(r[3] / G); j++) {
+        const k = key(i, j); if (!grid.has(k)) grid.set(k, []); grid.get(k).push(r);
+      }
+    }
+    const inR = (x, z, r, m = 0) => x >= r[0] - m && x <= r[2] + m && z >= r[1] - m && z <= r[3] + m;
+    const ds = [], far = [];
+    for (let x = -1300; x <= 1320; x += step) for (let z = -900; z <= 620; z += step) {
+      if (!inPoly(x, z, ISLAND) || cells.some(c => inR(x, z, [c.x0, c.z0, c.x1, c.z1])) || parks.some(p => inR(x, z, p.r))) continue;
+      let d = 1e9; const gi = Math.floor(x / G), gj = Math.floor(z / G);
+      for (let i = gi - 1; i <= gi + 1; i++) for (let j = gj - 1; j <= gj + 1; j++) for (const r of grid.get(key(i, j)) || []) {
+        const dx = Math.max(r[0] - x, 0, x - r[2]), dz = Math.max(r[1] - z, 0, z - r[3]); d = Math.min(d, Math.hypot(dx, dz));
+      }
+      ds.push(Math.min(d, 999)); if (d > 60) far.push([x, z, Math.round(d)]);
+    }
+    ds.sort((a, b) => a - b); const q = p => +ds[Math.floor(p * (ds.length - 1))].toFixed(1);
+    return { minH, streetPoints: ds.length, p50: q(0.5), p95: q(0.95), p99: q(0.99), max: q(1), within60: +(ds.filter(d => d <= 60).length / ds.length).toFixed(4), far };
+  }
+
+  // stadium on the pier, elevated highways
+  {
+    const sx = 510, sz = 855, f = 170;
+    box(sx, 0, sz, f, 0.6, f, PARK_COL);
+    box(sx, 0, sz + 35, 70, 0.8, 70, '#b08a62', Math.PI / 4);
+    const st = C('#9a9ea4');
+    box(sx, 0, sz - f / 2 - 16, f + 64, 24, 32, st); box(sx, 0, sz + f / 2 + 16, f + 64, 14, 32, st);
+    box(sx - f / 2 - 16, 0, sz, 32, 24, f, st); box(sx + f / 2 + 16, 0, sz, 32, 24, f, st);
+  }
+  function highway(ax, az, bx, bz) {
+    const len = Math.hypot(bx - ax, bz - az), ry = Math.atan2(-(bz - az), bx - ax), n = Math.floor(len / 55);
+    box((ax + bx) / 2, 12, (az + bz) / 2, len, 2.2, 22, '#7d8085', ry);
+    box((ax + bx) / 2, 14.2, (az + bz) / 2, len, 1.1, 22.4, '#9a9ca0', ry);
+    for (let k = 0; k <= n; k++) { const t = k / n; box(lerp(ax, bx, t), 0, lerp(az, bz, t), 4, 12, 8, '#8a8c90', ry); }
+  }
+  highway(1345, -650, 1345, 95);
+  highway(-1150, -366, 185, -366);
+
+  // backdrop skylines across the water (unreachable): a tall core fading out to low edges, like the Untangled horizon
+  function backdrop(cx, cz, rx, rz, n, hmax) {
+    for (let k = 0; k < n; k++) {
+      const a = rnd() * Math.PI * 2, r = Math.sqrt(rnd());
+      const x = cx + Math.cos(a) * r * rx, z = cz + Math.sin(a) * r * rz, w = R(40, 100), d = R(40, 100);
+      const h = lerp(hmax, 50, r) * R(0.55, 1.15);
+      box(x, -3, z, w, h, d, C('#a3b4c4').offsetHSL(0, 0, R(-0.06, 0.06)));
     }
   }
-  const inR = (x, z, r, m = 0) => x >= r[0] - m && x <= r[2] + m && z >= r[1] - m && z <= r[3] + m;
-  const ds = [], far = [];
-  for (let x = -1300; x <= 1320; x += step) for (let z = -900; z <= 620; z += step) {
-    if (!inPoly(x, z, ISLAND) || cells.some(c => inR(x, z, [c.x0, c.z0, c.x1, c.z1])) || parks.some(p => inR(x, z, p.r))) continue;
-    let d = 1e9; const gi = Math.floor(x / G), gj = Math.floor(z / G);
-    for (let i = gi - 1; i <= gi + 1; i++) for (let j = gj - 1; j <= gj + 1; j++) for (const r of grid.get(key(i, j)) || []) {
-      const dx = Math.max(r[0] - x, 0, x - r[2]), dz = Math.max(r[1] - z, 0, z - r[3]); d = Math.min(d, Math.hypot(dx, dz));
-    }
-    ds.push(Math.min(d, 999)); if (d > 60) far.push([x, z, Math.round(d)]);
-  }
-  ds.sort((a, b) => a - b); const q = p => +ds[Math.floor(p * (ds.length - 1))].toFixed(1);
-  return { minH, streetPoints: ds.length, p50: q(0.5), p95: q(0.95), p99: q(0.99), max: q(1), within60: +(ds.filter(d => d <= 60).length / ds.length).toFixed(4), far };
-}
+  backdrop(-900, -3300, 1100, 420, 130, 560);
+  backdrop(1700, -3000, 600, 380, 75, 420);
+  backdrop(3600, -900, 380, 900, 85, 440);
+  backdrop(3500, 1500, 420, 500, 50, 320);
+  backdrop(-3700, -200, 420, 1100, 110, 480);
+  backdrop(-1300, 3000, 900, 380, 85, 360);
+  backdrop(1600, 3200, 600, 350, 55, 300);
 
-// ---------------------------------------------------------------- stadium on the pier, elevated highways
-{
-  const sx = 510, sz = 855, f = 170;
-  box(sx, 0, sz, f, 0.6, f, PARK_COL);
-  box(sx, 0, sz + 35, 70, 0.8, 70, '#b08a62', Math.PI / 4);
-  const st = C('#9a9ea4');
-  box(sx, 0, sz - f / 2 - 16, f + 64, 24, 32, st); box(sx, 0, sz + f / 2 + 16, f + 64, 14, 32, st);
-  box(sx - f / 2 - 16, 0, sz, 32, 24, f, st); box(sx + f / 2 + 16, 0, sz, 32, 24, f, st);
+  // review viewpoints: positions are the eye position in metres (street level = 1.7 m)
+  const AVE_X = streetEastOf(-380), DT_X = streetEastOf(330), MID_X = streetEastOf(120);
+  const views = {
+    street:  { p: [DT_X - 6, 1.7, 250], t: [DT_X - 6, 300, -330] },   // on an avenue, looking up toward downtown
+    mid:     { p: [MID_X, 80, 330], t: [MID_X + 120, 110, -700] },     // 80 m up, a usual swing height
+    canyon:  { p: [BLVD_X, 110, 560], t: [BLVD_X, 90, -900] },         // down the central boulevard
+    rooftop: { p: [AVE_X, 140, 420], t: [520, 220, -560] },
+    park:    { p: [BIG_PARK[2] + 30, 200, (BIG_PARK[1] + BIG_PARK[3]) / 2 + 120], t: [BIG_PARK[0], 0, (BIG_PARK[1] + BIG_PARK[3]) / 2] },
+    fall:    { p: [430, 1000, 330], t: [520, 0, -330] },
+    aerial:  { p: [-150, 1350, 2350], t: [150, 0, -250] },
+    top:     { p: [10, 2300, 50], yaw: 0, pitch: -Math.PI / 2 },
+  };
+  stats.boxes = boxes.length;
+  return { P, boxes, stats, views, anchorCheck, grid: { cols: xsLines.length, rows: zsLines.length, BLVD_X, CROSS_Z, aves: P.aves, sides: P.sides, blockW: P.blockW, blockD: P.blockD } };
 }
-function highway(ax, az, bx, bz) {
-  const len = Math.hypot(bx - ax, bz - az), ry = Math.atan2(-(bz - az), bx - ax), n = Math.floor(len / 55);
-  box((ax + bx) / 2, 12, (az + bz) / 2, len, 2.2, 22, '#7d8085', ry);
-  box((ax + bx) / 2, 14.2, (az + bz) / 2, len, 1.1, 22.4, '#9a9ca0', ry);
-  for (let k = 0; k <= n; k++) { const t = k / n; box(lerp(ax, bx, t), 0, lerp(az, bz, t), 4, 12, 8, '#8a8c90', ry); }
-}
-highway(1345, -650, 1345, 95);
-highway(-1150, -366, 185, -366);
-
-// ---------------------------------------------------------------- backdrop skylines across the water (unreachable)
-// irregular clusters on far shores: a tall core fading out to low edges, like the Untangled horizon
-function backdrop(cx, cz, rx, rz, n, hmax) {
-  for (let k = 0; k < n; k++) {
-    const a = rnd() * Math.PI * 2, r = Math.sqrt(rnd());
-    const x = cx + Math.cos(a) * r * rx, z = cz + Math.sin(a) * r * rz, w = R(40, 100), d = R(40, 100);
-    const h = lerp(hmax, 50, r) * R(0.55, 1.15);
-    box(x, -3, z, w, h, d, C('#a3b4c4').offsetHSL(0, 0, R(-0.06, 0.06)));
-  }
-}
-backdrop(-900, -3300, 1100, 420, 130, 560);
-backdrop(1700, -3000, 600, 380, 75, 420);
-backdrop(3600, -900, 380, 900, 85, 440);
-backdrop(3500, 1500, 420, 500, 50, 320);
-backdrop(-3700, -200, 420, 1100, 110, 480);
-backdrop(-1300, 3000, 900, 380, 85, 360);
-backdrop(1600, 3200, 600, 350, 55, 300);
 
 // ---------------------------------------------------------------- three.js scene
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -392,7 +473,7 @@ const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.5, 90
 camera.rotation.order = 'YXZ';
 const rig = new THREE.Group(); rig.add(camera); scene.add(rig);
 
-// water, sand rim, land
+// water, sand rim, land (the same in every preset)
 const water = new THREE.Mesh(new THREE.PlaneGeometry(30000, 30000), new THREE.MeshLambertMaterial({ color: '#4f8db3' }));
 water.rotation.x = -Math.PI / 2; water.position.y = -3; scene.add(water);
 function flatPoly(P, y, color, polyOffset = 0) {
@@ -406,12 +487,6 @@ flatPoly(offsetPoly(PIER, 18), -1.2, '#cdbb92');
 flatPoly(ISLAND, 0, '#4b4e53');
 flatPoly(PIER, 0, '#4b4e53');
 flatPoly(CAUSEWAY, 0.05, '#4b4e53');
-{ // diagonal boulevard surface over the sidewalks
-  const ab = DIAG_B.clone().sub(DIAG_A), len = ab.length();
-  const g = new THREE.PlaneGeometry(len, DIAG_HW * 2); g.rotateX(-Math.PI / 2);
-  const m = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color: '#4b4e53', polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
-  m.position.set((DIAG_A.x + DIAG_B.x) / 2, 0.32, (DIAG_A.y + DIAG_B.y) / 2); m.rotation.y = Math.atan2(-ab.y, ab.x); scene.add(m);
-}
 
 // all boxes: one instanced mesh, unit box with a vertical shade gradient baked into vertex colours
 const unit = new THREE.BoxGeometry(1, 1, 1); unit.translate(0, 0.5, 0);
@@ -423,32 +498,70 @@ const unit = new THREE.BoxGeometry(1, 1, 1); unit.translate(0, 0.5, 0);
   }
   unit.setAttribute('color', new THREE.BufferAttribute(col, 3));
 }
-const boxMesh = new THREE.InstancedMesh(unit, new THREE.MeshLambertMaterial({ vertexColors: true }), boxes.length);
-{
+const boxMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+const diagMat = new THREE.MeshLambertMaterial({ color: '#4b4e53', polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+let boxMesh = null, diagMesh = null, gen = null, VIEWS = {}, VIEW_NAMES = [];
+
+function applyGen(g) { // swap the city geometry: dispose the old instanced mesh + diagonal surface, upload the new ones
+  if (boxMesh) { scene.remove(boxMesh); boxMesh.dispose(); }
+  if (diagMesh) { scene.remove(diagMesh); diagMesh.geometry.dispose(); }
+  boxMesh = new THREE.InstancedMesh(unit, boxMat, g.boxes.length);
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), p = new THREE.Vector3(), s = new THREE.Vector3();
-  boxes.forEach((b, k) => {
+  g.boxes.forEach((b, k) => {
     q.setFromAxisAngle(up, b.ry); p.set(b.x, b.y, b.z); s.set(b.w, b.h, b.d);
     boxMesh.setMatrixAt(k, m.compose(p, q, s)); boxMesh.setColorAt(k, b.c);
   });
+  boxMesh.frustumCulled = false;
+  scene.add(boxMesh);
+  const ab = DIAG_B.clone().sub(DIAG_A), len = ab.length();
+  const dg = new THREE.PlaneGeometry(len, g.P.diagHW * 2); dg.rotateX(-Math.PI / 2);
+  diagMesh = new THREE.Mesh(dg, diagMat);
+  diagMesh.position.set((DIAG_A.x + DIAG_B.x) / 2, 0.32, (DIAG_A.y + DIAG_B.y) / 2); diagMesh.rotation.y = Math.atan2(-ab.y, ab.x); scene.add(diagMesh);
+  gen = g; VIEWS = g.views; VIEW_NAMES = Object.keys(VIEWS);
 }
-boxMesh.frustumCulled = false;
-scene.add(boxMesh);
 
-// ---------------------------------------------------------------- review viewpoints
-// eye height 1.7 m at street level; positions are the eye position in metres
-const AVE_X = streetEastOf(-380), DT_X = streetEastOf(330), MID_X = streetEastOf(120);
-const VIEWS = {
-  street:  { p: [DT_X - 6, 1.7, 250], t: [DT_X - 6, 300, -330] },   // on a 25-30 m avenue, looking up toward downtown
-  mid:     { p: [MID_X, 80, 330], t: [MID_X + 120, 110, -700] },     // 80 m up, a usual swing height
-  canyon:  { p: [BLVD_X, 110, 560], t: [BLVD_X, 90, -900] },         // down the 40 m central boulevard
-  rooftop: { p: [AVE_X, 140, 420], t: [520, 220, -560] },
-  park:    { p: [BIG_PARK[2] + 30, 200, (BIG_PARK[1] + BIG_PARK[3]) / 2 + 120], t: [BIG_PARK[0], 0, (BIG_PARK[1] + BIG_PARK[3]) / 2] },
-  fall:    { p: [430, 1000, 330], t: [520, 0, -330] },
-  aerial:  { p: [-150, 1350, 2350], t: [150, 0, -250] },
-  top:     { p: [10, 2300, 50], yaw: 0, pitch: -Math.PI / 2 },
-};
-const VIEW_NAMES = Object.keys(VIEWS);
-let yaw = 0, pitch = 0, viewIdx = 0;
+// ---------------------------------------------------------------- floating label ("Layout B: Middle"), fades after ~2 s
+const labelCanvas = document.createElement('canvas'); labelCanvas.width = 1024; labelCanvas.height = 160;
+const labelTex = new THREE.CanvasTexture(labelCanvas); labelTex.colorSpace = THREE.SRGBColorSpace;
+const label = new THREE.Mesh(new THREE.PlaneGeometry(0.8, 0.125),
+  new THREE.MeshBasicMaterial({ map: labelTex, transparent: true, depthTest: false, depthWrite: false, fog: false }));
+label.renderOrder = 999; label.visible = false; rig.add(label);
+let labelT = 0;
+function showLabel(text) {
+  const g = labelCanvas.getContext('2d'); g.clearRect(0, 0, 1024, 160);
+  g.fillStyle = 'rgba(20,24,30,0.78)'; g.beginPath(); g.roundRect(8, 8, 1008, 144, 40); g.fill();
+  g.fillStyle = '#ffffff'; g.font = 'bold 78px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(text, 512, 84);
+  labelTex.needsUpdate = true;
+  // placed once, 1.4 m in front of the head (rig space, so it travels with you) and slightly low; not head-locked
+  const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion), dn = new THREE.Vector3(0, -1, 0).applyQuaternion(camera.quaternion);
+  label.position.copy(camera.position).addScaledVector(fwd, 1.4).addScaledVector(dn, 0.12);
+  label.quaternion.copy(camera.quaternion);
+  label.material.opacity = 1; label.visible = true; labelT = 2.2;
+}
+
+// ---------------------------------------------------------------- layouts
+let layoutKey = 'b';
+const params = new URLSearchParams(location.search);
+function insideBox(p) {
+  for (const b of gen.boxes) if (b.ry === 0 && p.y > b.y && p.y < b.y + b.h && Math.abs(p.x - b.x) < b.w / 2 && Math.abs(p.z - b.z) < b.d / 2) return true;
+  return false;
+}
+function setLayout(key, opts = {}) {
+  key = String(key).toLowerCase(); if (!PRESETS[key]) return false;
+  const t0 = performance.now();
+  layoutKey = key; applyGen(generate(PRESETS[key]));
+  const ms = Math.round(performance.now() - t0);
+  Object.assign(window.__city ?? {}, { layout: key, stats: gen.stats, views: VIEW_NAMES, anchorCheck: gen.anchorCheck, grid: gen.grid, lastBuildMs: ms });
+  // stay where you are unless the new city put a building around you, then go back to the current viewpoint
+  if (!opts.initial && insideBox(camera.getWorldPosition(new THREE.Vector3()))) setView(currentView);
+  if (!opts.silent) showLabel(`Layout ${key.toUpperCase()}: ${PRESETS[key].name}`);
+  console.log('city built', JSON.stringify({ ...gen.stats, ms }));
+  return true;
+}
+const nextLayout = () => setLayout(PRESET_KEYS[(PRESET_KEYS.indexOf(layoutKey) + 1) % PRESET_KEYS.length]);
+
+// ---------------------------------------------------------------- views
+let yaw = 0, pitch = 0, viewIdx = 0, currentView = 'aerial';
 function setView(name) {
   const v = VIEWS[name]; if (!v) return; viewIdx = VIEW_NAMES.indexOf(name);
   if (v.t) { const dx = v.t[0] - v.p[0], dy = v.t[1] - v.p[1], dz = v.t[2] - v.p[2]; yaw = Math.atan2(-dx, -dz); pitch = Math.atan2(dy, Math.hypot(dx, dz)); }
@@ -456,13 +569,44 @@ function setView(name) {
   // VR: the rig is the floor (local-floor, unscaled), the headset adds the real ~1.7 m eye height on top
   if (renderer.xr.isPresenting) { rig.position.set(v.p[0], Math.max(0, v.p[1] - 1.7), v.p[2]); rig.rotation.y = yaw; }
   else { rig.position.set(...v.p); rig.rotation.y = 0; }
+  vel.set(0, 0, 0); turnVel = 0;
   currentView = name;
 }
-let currentView = 'aerial';
 
-// ---------------------------------------------------------------- desktop fly-cam
+// ---------------------------------------------------------------- fly model (shared by VR and desktop)
+// Velocity eases toward the stick target with a ~0.08 s time constant: ~95% of the target speed after 0.25 s, and the
+// same smooth stop when you let go. Speeds in m/s.
+const FLY = { speed: 18, boost: 3, slow: 0.3, tau: 0.083, turnRate: Math.PI / 2, turnTau: 0.08, dead: 0.15, eyeMin: 1.7 };
+const vel = new THREE.Vector3(); let turnVel = 0;
+function stick2(x, y) { // radial dead zone, rescaled so movement starts from 0 at the edge of the dead zone
+  const m = Math.hypot(x, y); if (m < FLY.dead) return [0, 0];
+  const s = Math.min(1, (m - FLY.dead) / (1 - FLY.dead)) / m; return [x * s, y * s];
+}
+function stick1(v) { const m = Math.abs(v); return m < FLY.dead ? 0 : Math.sign(v) * Math.min(1, (m - FLY.dead) / (1 - FLY.dead)); }
+const _tgt = new THREE.Vector3();
+// fwd: full 3D look direction (so forward while looking up climbs), right: horizontal; lx/ly stick (ly<0 = forward), lu up/down
+function flyStep(v, fwd, right, lx, ly, lu, mult, dt) {
+  _tgt.set(0, 0, 0).addScaledVector(fwd, -ly).addScaledVector(right, lx); _tgt.y += lu;
+  if (_tgt.lengthSq() > 1) _tgt.normalize();
+  _tgt.multiplyScalar(FLY.speed * mult);
+  v.lerp(_tgt, 1 - Math.exp(-dt / FLY.tau));
+  if (_tgt.lengthSq() === 0 && v.lengthSq() < 1e-4) v.set(0, 0, 0);
+  return v;
+}
+const speedMult = (boost, slow) => (boost ? FLY.boost : 1) * (slow ? FLY.slow : 1);
+// keep the eye at or above 1.7 m: movement can never take it lower (a real crouch is not undone), the floor never below 0
+function clampHeight(oldRigY, headLocalY) {
+  const minRig = Math.max(0, Math.min(oldRigY, FLY.eyeMin - headLocalY));
+  if (rig.position.y < minRig) { rig.position.y = minRig; if (vel.y < 0) vel.y = 0; }
+}
+
+// ---------------------------------------------------------------- desktop: WASD + mouse
 const keys = new Set();
-addEventListener('keydown', e => { keys.add(e.code); const n = parseInt(e.key); if (n >= 1 && n <= VIEW_NAMES.length) setView(VIEW_NAMES[n - 1]); });
+addEventListener('keydown', e => {
+  keys.add(e.code); const n = parseInt(e.key);
+  if (n >= 1 && n <= VIEW_NAMES.length) setView(VIEW_NAMES[n - 1]);
+  if (e.code === 'KeyP' && !e.repeat) nextLayout();
+});
 addEventListener('keyup', e => keys.delete(e.code));
 renderer.domElement.addEventListener('click', () => { if (!renderer.xr.isPresenting) renderer.domElement.requestPointerLock?.(); });
 let dragging = false;
@@ -474,7 +618,9 @@ addEventListener('mousemove', e => {
 });
 addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
 
-// ---------------------------------------------------------------- VR: thumbstick fly + snap turn + A/B to hop between viewpoints
+// ---------------------------------------------------------------- VR controls
+// left stick: fly where the head looks (x strafes) | right stick x: smooth turn 90 deg/s | either trigger: x3 fast |
+// either grip: x0.3 slow | right A / B: next / previous view | left X: next layout preset
 const vrBtn = document.getElementById('vr');
 if (navigator.xr) navigator.xr.isSessionSupported('immersive-vr').then(ok => { if (ok) vrBtn.style.display = 'block'; }).catch(() => {});
 vrBtn.onclick = async () => {
@@ -484,78 +630,87 @@ vrBtn.onclick = async () => {
   setView('street');
   session.addEventListener('end', () => { camera.position.set(0, 0, 0); setView(currentView); });
 };
-// fly speeds in m/s: was 35 / 220 in VR (45 / 300 desktop), which made the city feel toy-sized
-const FLY = 20, FLY_FAST = 60;
-const padPrev = {}; let turnLatch = false;
-const headPos = new THREE.Vector3(), tmp = new THREE.Vector3();
+const padPrev = { a: false, b: false, x: false };
+const headPos = new THREE.Vector3(), headQ = new THREE.Quaternion(), vFwd = new THREE.Vector3(), vRight = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0);
+const vrIn = { lx: 0, ly: 0, rx: 0, boost: false, slow: false }; // last read input, for tests
 function vrInput(dt) {
   const session = renderer.xr.getSession(); if (!session) return;
-  let lx = 0, ly = 0, rx = 0, ry = 0, boost = false;
+  let lx = 0, ly = 0, rx = 0, boost = false, slow = false, a = false, b = false, x = false;
   for (const src of session.inputSources) {
     const gp = src.gamepad; if (!gp) continue;
     const ax = gp.axes.length >= 4 ? [gp.axes[2], gp.axes[3]] : [gp.axes[0] || 0, gp.axes[1] || 0];
-    if (src.handedness === 'left') { lx = ax[0]; ly = ax[1]; } else { rx = ax[0]; ry = ax[1]; }
-    if (gp.buttons[1]?.pressed || gp.buttons[0]?.pressed) boost = true;
-    if (src.handedness === 'right') {
-      const a = !!gp.buttons[4]?.pressed, b = !!gp.buttons[5]?.pressed;
-      if (a && !padPrev.a) setView(VIEW_NAMES[(viewIdx + 1) % VIEW_NAMES.length]);
-      if (b && !padPrev.b) setView(VIEW_NAMES[(viewIdx - 1 + VIEW_NAMES.length) % VIEW_NAMES.length]);
-      padPrev.a = a; padPrev.b = b;
-    }
+    if (gp.buttons[0]?.pressed) boost = true;   // trigger
+    if (gp.buttons[1]?.pressed) slow = true;    // grip
+    if (src.handedness === 'left') { [lx, ly] = ax; x = !!gp.buttons[4]?.pressed; }
+    else if (src.handedness === 'right') { rx = ax[0]; a = !!gp.buttons[4]?.pressed; b = !!gp.buttons[5]?.pressed; }
   }
-  const dz = v => Math.abs(v) < 0.15 ? 0 : v;
-  lx = dz(lx); ly = dz(ly); rx = dz(rx); ry = dz(ry);
-  const xrCam = renderer.xr.getCamera(); xrCam.getWorldPosition(headPos);
-  const fwd = tmp.set(0, 0, -1).applyQuaternion(xrCam.getWorldQuaternion(new THREE.Quaternion())); fwd.y = 0; fwd.normalize();
-  const right = new THREE.Vector3(-fwd.z, 0, fwd.x);
-  const sp = (boost ? FLY_FAST : FLY) * dt;
-  rig.position.addScaledVector(fwd, -ly * sp).addScaledVector(right, lx * sp);
-  rig.position.y = Math.max(0, rig.position.y - ry * sp);
-  if (Math.abs(rx) > 0.7 && !turnLatch) { // snap turn about the head
-    const a = -Math.sign(rx) * Math.PI / 6; turnLatch = true;
-    const off = headPos.clone().sub(rig.position); off.applyAxisAngle(new THREE.Vector3(0, 1, 0), a);
-    rig.rotation.y += a; rig.position.copy(headPos).sub(off); rig.position.y = Math.max(0, rig.position.y);
-  } else if (Math.abs(rx) < 0.3) turnLatch = false;
+  if (a && !padPrev.a) setView(VIEW_NAMES[(viewIdx + 1) % VIEW_NAMES.length]);
+  if (b && !padPrev.b) setView(VIEW_NAMES[(viewIdx - 1 + VIEW_NAMES.length) % VIEW_NAMES.length]);
+  if (x && !padPrev.x) nextLayout();
+  padPrev.a = a; padPrev.b = b; padPrev.x = x;
+  [lx, ly] = stick2(lx, ly); rx = stick1(rx);
+  Object.assign(vrIn, { lx, ly, rx, boost, slow });
+
+  // head pose in world space from the user camera (three copies the XR pose into it, relative to the rig). Do not use
+  // renderer.xr.getCamera().getWorldPosition(): that camera has no parent, so it returns the pose without the rig.
+  camera.getWorldPosition(headPos); camera.getWorldQuaternion(headQ);
+  vFwd.set(0, 0, -1).applyQuaternion(headQ);
+  vRight.set(1, 0, 0).applyQuaternion(headQ); vRight.y = 0;
+  if (vRight.lengthSq() < 1e-6) vRight.set(-vFwd.z, 0, vFwd.x); vRight.normalize();
+  const headLocalY = headPos.y - rig.position.y, oldY = rig.position.y;
+  flyStep(vel, vFwd, vRight, lx, ly, 0, speedMult(boost, slow), dt);
+  rig.position.addScaledVector(vel, dt);
+  clampHeight(oldY, headLocalY);
+
+  // smooth turn about the head (eased in and out like the movement)
+  const tgtTurn = -rx * FLY.turnRate;
+  turnVel += (tgtTurn - turnVel) * (1 - Math.exp(-dt / FLY.turnTau));
+  if (tgtTurn === 0 && Math.abs(turnVel) < 1e-3) turnVel = 0;
+  const ang = turnVel * dt;
+  if (ang) {
+    headPos.addScaledVector(vel, dt); // head moved with the rig this frame
+    const off = headPos.clone().sub(rig.position); off.applyAxisAngle(UP, ang);
+    rig.rotation.y += ang; const y = rig.position.y; rig.position.copy(headPos).sub(off); rig.position.y = y;
+  }
 }
 
-// ---------------------------------------------------------------- loop + HUD
-const params = new URLSearchParams(location.search);
+// ---------------------------------------------------------------- start
 const hud = document.getElementById('hud');
 if (params.get('hud') === '0') hud.style.display = 'none';
+window.__city = { setView, setLayout, nextLayout, presets: PRESETS, renderer, scale: { rigScale: rig.scale.x, camScale: camera.scale.x, refSpace: 'local-floor' },
+  fly: { FLY, flyStep, stick2, stick1, speedMult, state: () => ({ rig: rig.position.toArray().map(v => +v.toFixed(3)), rotY: +rig.rotation.y.toFixed(4),
+    vel: vel.toArray().map(v => +v.toFixed(3)), speed: +vel.length().toFixed(3), turnVel: +turnVel.toFixed(4), input: { ...vrIn }, view: currentView, layout: layoutKey,
+    head: camera.getWorldPosition(new THREE.Vector3()).toArray().map(v => +v.toFixed(3)), simT: +simT.toFixed(3), frames }) }, camera, rig };
+setLayout(PRESETS[params.get('layout')?.toLowerCase()] ? params.get('layout').toLowerCase() : 'b', { initial: true, silent: true });
 setView(params.get('view') || 'aerial');
-let lastT = performance.now(), hudT = 0;
+let lastT = performance.now(), hudT = 0, simT = 0, frames = 0;
 const fwdV = new THREE.Vector3(), rightV = new THREE.Vector3(), camW = new THREE.Vector3();
 renderer.setAnimationLoop(() => {
-  const now = performance.now(), dt = Math.min((now - lastT) / 1000, 0.1); lastT = now;
+  const now = performance.now(), dt = Math.min((now - lastT) / 1000, 0.1); lastT = now; simT += dt; frames++;
   // fog opens up with altitude so the aerial review views stay readable; street level keeps the hazy horizon
   const alt = Math.max(0, camera.getWorldPosition(camW).y);
   scene.fog.near = 900 + alt * 0.9; scene.fog.far = 5200 + alt * 1.6;
   if (renderer.xr.isPresenting) vrInput(dt);
   else {
     camera.rotation.set(pitch, yaw, 0);
-    const sp = (keys.has('ShiftLeft') || keys.has('ShiftRight') ? FLY_FAST : FLY) * dt;
-    camera.getWorldDirection(fwdV); rightV.set(-fwdV.z, 0, fwdV.x).normalize();
-    if (keys.has('KeyW')) rig.position.addScaledVector(fwdV, sp);
-    if (keys.has('KeyS')) rig.position.addScaledVector(fwdV, -sp);
-    if (keys.has('KeyD')) rig.position.addScaledVector(rightV, sp);
-    if (keys.has('KeyA')) rig.position.addScaledVector(rightV, -sp);
-    if (keys.has('KeyE')) rig.position.y += sp;
-    if (keys.has('KeyQ')) rig.position.y -= sp;
-    rig.position.y = Math.max(0.5, rig.position.y);
+    camera.getWorldDirection(fwdV); rightV.set(-fwdV.z, 0, fwdV.x); if (rightV.lengthSq() < 1e-6) rightV.set(Math.cos(yaw), 0, -Math.sin(yaw)); rightV.normalize();
+    const k = c => keys.has(c) ? 1 : 0;
+    flyStep(vel, fwdV, rightV, k('KeyD') - k('KeyA'), k('KeyS') - k('KeyW'), k('KeyE') - k('KeyQ'), speedMult(keys.has('ShiftLeft') || keys.has('ShiftRight'), false), dt);
+    rig.position.addScaledVector(vel, dt);
+    if (rig.position.y < FLY.eyeMin) { rig.position.y = FLY.eyeMin; if (vel.y < 0) vel.y = 0; } // desktop camera = eye
   }
+  if (labelT > 0) { labelT -= dt; label.material.opacity = clamp(labelT / 0.6, 0, 1); if (labelT <= 0) label.visible = false; }
   renderer.render(scene, camera);
   if ((hudT += dt) > 0.25 && hud.style.display !== 'none') {
     hudT = 0; const p = rig.position;
-    hud.textContent = `City layout blockout (no swinging yet)\nclick: mouse look   WASD: fly   Q/E: down/up   Shift: fast\n` +
-      `1-${VIEW_NAMES.length}: ${VIEW_NAMES.join(' ')}\nVR: left stick fly, right stick turn/up-down, grip/trigger fast, A/B next/prev view\n` +
-      `view: ${currentView}   pos ${p.x.toFixed(0)}, ${p.y.toFixed(0)}, ${p.z.toFixed(0)}   draw calls ${renderer.info.render.calls}`;
+    hud.textContent = `City layout blockout (no swinging yet)   layout ${layoutKey.toUpperCase()}: ${PRESETS[layoutKey].name}   P: next layout\n` +
+      `click: mouse look   WASD: fly where you look   Q/E: down/up   Shift: fast x3\n` +
+      `1-${VIEW_NAMES.length}: ${VIEW_NAMES.join(' ')}\n` +
+      `VR: left stick fly where you look   right stick turn   trigger fast   grip slow   A/B next/prev view   X next layout\n` +
+      `view: ${currentView}   pos ${p.x.toFixed(0)}, ${p.y.toFixed(0)}, ${p.z.toFixed(0)}   speed ${vel.length().toFixed(1)} m/s   draw calls ${renderer.info.render.calls}`;
   }
 });
-
-window.__city = { stats: { ...stats, boxes: boxes.length }, views: VIEW_NAMES, setView, renderer, anchorCheck,
-  grid: { cols: xsLines.length, rows: zsLines.length, BLVD_X, CROSS_Z }, scale: { rigScale: rig.scale.x, camScale: camera.scale.x, refSpace: 'local-floor', FLY, FLY_FAST } };
 window.__ready = true;
-console.log('city built', JSON.stringify(window.__city.stats));
 </script>
 </body>
 </html>
